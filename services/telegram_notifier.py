@@ -156,3 +156,26 @@ class TelegramNotifier:
             f"{icon} <b>Side</b>: {side} | <b>Entry</b>: <code>{entry}</code>\n"
             f"{detail}"
         )
+
+    @staticmethod
+    def format_market_pulse(pulse_data: Dict[str, Any]) -> str:
+        session = html.escape(str(pulse_data.get("session", "N/A")))
+        regime = html.escape(str(pulse_data.get("regime", "RANGING")))
+        price = pulse_data.get("price", "0.0")
+        rsi = pulse_data.get("rsi", "N/A")
+        ema20 = pulse_data.get("ema20", "N/A")
+        ema50 = pulse_data.get("ema50", "N/A")
+        range_low = pulse_data.get("range_low", "N/A")
+        range_high = pulse_data.get("range_high", "N/A")
+        note = html.escape(str(pulse_data.get("note", "Likuiditas konsolidasi. Menunggu sweep swing level atau breakout valid.")))
+
+        return (
+            f"☕ <b>XAUUSD MARKET PULSE</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"🌐 <b>Session</b>: <code>{session}</code>\n"
+            f"📊 <b>Regime</b>: <code>{regime} (No Trade Zone)</code>\n"
+            f"📍 <b>Price</b>: <code>{price}</code> (Range: {range_low} - {range_high})\n"
+            f"📈 <b>M15 Indicators</b>: RSI <code>{rsi}</code> | EMA20 <code>{ema20}</code> / EMA50 <code>{ema50}</code>\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"💡 <b>Status</b>: {note}"
+        )

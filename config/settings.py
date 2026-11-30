@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     SESSION_FILTER_ENABLED: bool = Field(default=True)
     RISK_PER_TRADE_PERCENT: Decimal = Field(default=Decimal("1.0"))
     ACCOUNT_EQUITY_FALLBACK: Decimal = Field(default=Decimal("1000.0"))
+    MARKET_PULSE_ENABLED: bool = Field(default=True)
     
     # Telegram Notifications
     TELEGRAM_BOT_TOKEN: str = Field(default="")

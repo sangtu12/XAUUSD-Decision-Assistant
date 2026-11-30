@@ -1,10 +1,12 @@
 import asyncio
 import logging
 from datetime import datetime
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
+import pandas as pd
 
 from config.settings import settings
 from database.connection import SessionLocal
+from database.models import Signal
 from collector.mt5_client import MT5Client
 from collector.data_quality import DataQualityService
 from collector.candle_builder import CandleNormalizer
@@ -15,8 +17,10 @@ from engine.strategies.liquidity_sweep import LiquiditySweepStrategy
 from engine.strategies.breakout_retest import BreakoutRetestStrategy
 from engine.entry_planner import EntryPlanner
 from engine.risk_engine import RiskEngine
+from engine.session_filter import MarketSessionFilter
 from services.signal_publisher import SignalPublisher
 from services.signal_tracker import SignalTracker
+from services.telegram_notifier import TelegramNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,8 @@ class MonitoringEngine:
             LiquiditySweepStrategy(),
             BreakoutRetestStrategy()
         ]
+        self.notifier = TelegramNotifier()
+        self.last_pulse_hour: Optional[int] = None
         self.is_running = False
         self.latest_state: Dict[str, Any] = {}
 
@@ -149,9 +155,83 @@ class MonitoringEngine:
                 "tracked_events": tracked_events
             }
             self.latest_state = res
+
+            # Hourly Market Pulse if no active signals and no new signals
+            if getattr(settings, "MARKET_PULSE_ENABLED", True):
+                self._check_and_send_pulse(db, market_info, regime, timeframe_dfs.get("M15"), published_signals)
+
             return res
         finally:
             db.close()
+
+    def _check_and_send_pulse(
+        self,
+        db,
+        market_info: Dict[str, Any],
+        regime: Dict[str, Any],
+        df_m15: Any,
+        published_signals: List[str]
+    ):
+        try:
+            now_hour = datetime.utcnow().hour
+            if self.last_pulse_hour == now_hour:
+                return
+
+            active_count = db.query(Signal).filter(
+                Signal.status.in_(["PUBLISHED", "WAITING_FOR_ENTRY", "MONITORING"])
+            ).count()
+
+            if active_count > 0 or len(published_signals) > 0:
+                self.last_pulse_hour = now_hour
+                return
+
+            self.last_pulse_hour = now_hour
+
+            session_name, _, _ = MarketSessionFilter.get_session()
+            price = market_info.get("bid", 0.0)
+
+            rsi_val = "N/A"
+            ema20_val = "N/A"
+            ema50_val = "N/A"
+            range_low = "N/A"
+            range_high = "N/A"
+
+            if df_m15 is not None and len(df_m15) > 0:
+                last_row = df_m15.iloc[-1]
+                if "rsi_14" in last_row and not pd.isna(last_row["rsi_14"]):
+                    rsi_val = f"{float(last_row['rsi_14']):.1f}"
+                if "ema_20" in last_row and not pd.isna(last_row["ema_20"]):
+                    ema20_val = f"{float(last_row['ema_20']):.2f}"
+                if "ema_50" in last_row and not pd.isna(last_row["ema_50"]):
+                    ema50_val = f"{float(last_row['ema_50']):.2f}"
+                recent_bars = df_m15.tail(24)
+                range_low = f"{recent_bars['low'].min():.2f}"
+                range_high = f"{recent_bars['high'].max():.2f}"
+
+            reg_trend = regime.get("trend_regime", "RANGING")
+            note = "Likuiditas konsolidasi. Menunggu sweep swing level atau breakout valid."
+            if reg_trend == "BEARISH_TREND":
+                note = "Struktur Bearish, namun belum ada pullback ideal ke EMA 20/50."
+            elif reg_trend == "BULLISH_TREND":
+                note = "Struktur Bullish, namun belum ada pullback ideal ke EMA 20/50."
+
+            pulse_data = {
+                "session": session_name,
+                "regime": reg_trend,
+                "price": str(price),
+                "rsi": rsi_val,
+                "ema20": ema20_val,
+                "ema50": ema50_val,
+                "range_low": range_low,
+                "range_high": range_high,
+                "note": note
+            }
+
+            text = self.notifier.format_market_pulse(pulse_data)
+            self.notifier.send_message_sync(text)
+            logger.info("Dispatched Hourly Market Pulse to Telegram.")
+        except Exception as e:
+            logger.warning(f"Failed to dispatch market pulse: {e}")
 
     async def start(self, poll_interval_sec: int = 5):
         """Continuously loop and monitor market."""

@@ -12,7 +12,7 @@ from database.models import Signal, StrategySetup, SignalEvent, SignalEvaluation
 from services.signal_publisher import SignalPublisher
 from services.signal_tracker import SignalTracker
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -20,6 +20,7 @@ class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
         self.publisher = SignalPublisher(self.db)
         self.publisher.notifier.send_message = AsyncMock(return_value=True)
         self.tracker = SignalTracker(self.db)
+        self.tracker.notifier.send_message_sync = MagicMock(return_value=True)
 
     def tearDown(self):
         self.db.close()

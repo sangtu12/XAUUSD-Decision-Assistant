@@ -1,4 +1,5 @@
 import logging
+import html
 from typing import Optional, Dict, Any
 import httpx
 from config.settings import settings
@@ -19,7 +20,7 @@ class TelegramNotifier:
         payload = {
             "chat_id": self.chat_id,
             "text": text,
-            "parse_mode": "Markdown"
+            "parse_mode": "HTML"
         }
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
@@ -30,26 +31,43 @@ class TelegramNotifier:
                 else:
                     logger.error(f"Telegram API error {res.status_code}: {res.text}")
         except Exception as e:
-            logger.warning(f"HTTPX error sending Telegram notification, using fallback: {e}")
+            logger.warning(f"HTTPX async error sending Telegram notification, using sync fallback: {e}")
 
-        # Fallback to curl.exe for robust delivery on Windows environments
+        return self.send_message_sync(text)
+
+    def send_message_sync(self, text: str) -> bool:
+        if not self.token or not self.chat_id:
+            logger.info(f"[Mock Telegram Dispatch Sync]:\n{text}")
+            return False
+
+        url = f"https://api.telegram.org/bot{self.token}/sendMessage"
+        payload = {
+            "chat_id": self.chat_id,
+            "text": text,
+            "parse_mode": "HTML"
+        }
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                res = client.post(url, json=payload)
+                if res.status_code == 200:
+                    return True
+                logger.error(f"Telegram sync error {res.status_code}: {res.text}")
+        except Exception as e:
+            logger.warning(f"HTTPX sync client failed: {e}")
+
+        # Fallback to curl.exe
         try:
             import subprocess
             cmd = [
                 "curl.exe", "-s", "-X", "POST", url,
                 "-d", f"chat_id={self.chat_id}",
                 "-d", f"text={text}",
-                "-d", "parse_mode=Markdown"
+                "-d", "parse_mode=HTML"
             ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-            if '"ok":true' in res.stdout:
-                logger.info("Telegram notification delivered successfully via curl fallback.")
-                return True
-            else:
-                logger.error(f"Telegram curl fallback failed: {res.stdout}")
-                return False
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+            return '"ok":true' in res.stdout
         except Exception as ex:
-            logger.error(f"All Telegram delivery methods failed: {ex}")
+            logger.error(f"Telegram curl fallback failed: {ex}")
             return False
 
     @staticmethod
@@ -60,25 +78,62 @@ class TelegramNotifier:
         tp1 = signal_data.get("take_profit", "0.0")
         tp2 = signal_data.get("take_profit_2")
         tp3 = signal_data.get("take_profit_3")
-        
-        tp_text = f"🏁 *TP 1 (1:2.0)*: `{tp1}`"
+        strat = html.escape(str(signal_data.get("strategy_name", "Rule-Based")))
+        rationale = html.escape(str(signal_data.get("rationale", "N/A")))
+
+        tp_text = f"🏁 <b>TP 1 (1:2.0)</b>: <code>{tp1}</code>"
         if tp2:
-            tp_text += f"\n🏁 *TP 2 (1:3.5)*: `{tp2}`"
+            tp_text += f"\n🏁 <b>TP 2 (1:3.5)</b>: <code>{tp2}</code>"
         if tp3:
-            tp_text += f"\n🚀 *TP 3 Runner (1:5+)*: `{tp3}`"
+            tp_text += f"\n🚀 <b>TP 3 Runner (1:5+)</b>: <code>{tp3}</code>"
 
         msg = (
-            f"*{icon} XAUUSD SIGNAL: {order_type} {side}*\n"
+            f"<b>{icon} XAUUSD SIGNAL: {order_type} {side}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
-            f"🎯 *Strategy*: `{signal_data.get('strategy_name', 'Rule-Based')}`\n"
-            f"📍 *Entry*: `{signal_data.get('entry_price', '0.0')}`\n"
-            f"🛑 *Stop Loss*: `{signal_data.get('stop_loss', '0.0')}`\n"
+            f"🎯 <b>Strategy</b>: <code>{strat}</code>\n"
+            f"📍 <b>Entry</b>: <code>{signal_data.get('entry_price', '0.0')}</code>\n"
+            f"🛑 <b>Stop Loss</b>: <code>{signal_data.get('stop_loss', '0.0')}</code>\n"
             f"{tp_text}\n"
-            f"⚖️ *Risk/Reward*: `1:{signal_data.get('risk_reward', '2.0')}`\n"
-            f"🛡️ *Breakeven*: Auto-trail saat mencapai +1.5R\n"
-            f"📊 *Spread*: `{signal_data.get('spread', 'N/A')}`\n"
+            f"⚖️ <b>Risk/Reward</b>: <code>1:{signal_data.get('risk_reward', '2.0')}</code>\n"
+            f"🛡️ <b>Breakeven</b>: Auto-trail saat mencapai +1.2R\n"
+            f"📊 <b>Spread</b>: <code>{signal_data.get('spread', 'N/A')}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
-            f"💡 *Rationale*: {signal_data.get('rationale', 'N/A')}\n"
-            f"⏳ *Expiry*: Dynamic (Premise broken or max lifetime cap)"
+            f"💡 <b>Rationale</b>: {rationale}\n"
+            f"⏳ <b>Expiry</b>: Dynamic (Premise broken or max lifetime cap)"
         )
         return msg
+
+    @staticmethod
+    def format_lifecycle_event(event_type: str, signal_info: Dict[str, Any]) -> str:
+        side = signal_info.get("side", "BUY")
+        icon = "🟢" if side == "BUY" else "🔴"
+        entry = signal_info.get("entry_price", "0.0")
+        price = signal_info.get("price", "0.0")
+        r_mult = signal_info.get("r_mult", "0.0")
+        notes = html.escape(str(signal_info.get("notes", "")))
+
+        if event_type == "BREAKEVEN":
+            header = "🛡️ <b>XAUUSD: BREAKEVEN ACTIVATED</b>"
+            detail = f"Position protected at entry <code>{price}</code> (+1.2R reached). Risk-free trade."
+        elif event_type == "TRAILING":
+            header = "📈 <b>XAUUSD: TRAILING STOP UPDATED</b>"
+            detail = f"Trailing stop locked profit at <code>{price}</code>."
+        elif event_type == "TP_HIT":
+            header = "🎯 <b>XAUUSD: TAKE PROFIT HIT!</b>"
+            detail = f"Target reached at <code>{price}</code> (+{r_mult}R captured).\n{notes}"
+        elif event_type == "SL_HIT":
+            header = "🛑 <b>XAUUSD: STOP LOSS HIT</b>"
+            detail = f"Exited at <code>{price}</code> (-1.0R).\n{notes}"
+        elif event_type == "FILLED":
+            header = f"⚡ <b>XAUUSD: LIMIT ORDER FILLED</b>"
+            detail = f"{order_type if (order_type := signal_info.get('entry_type')) else ''} {side} active at <code>{price}</code>."
+        else:
+            header = f"ℹ️ <b>XAUUSD SIGNAL UPDATE: {event_type}</b>"
+            detail = f"Current price: <code>{price}</code>. {notes}"
+
+        return (
+            f"{header}\n"
+            f"━━━━━━━━━━━━━━━━━━━━━\n"
+            f"{icon} <b>Side</b>: {side} | <b>Entry</b>: <code>{entry}</code>\n"
+            f"{detail}"
+        )

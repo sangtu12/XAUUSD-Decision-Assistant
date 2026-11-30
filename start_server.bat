@@ -18,6 +18,9 @@ if exist "%LOCALAPPDATA%\pgsql\bin\pg_ctl.exe" (
 REM Activate Virtual Environment
 call .venv\Scripts\activate.bat
 
+REM Start Cloudflare Tunnel in background (auto sends URL to Telegram)
+start /b "" "%~dp0.venv\Scripts\python.exe" services/tunnel_launcher.py
+
 REM Run FastAPI server with auto-reload disabled for production stability
 "%~dp0.venv\Scripts\python.exe" -m uvicorn api.main:app --host 0.0.0.0 --port 8000
 

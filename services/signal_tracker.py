@@ -1,16 +1,33 @@
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 
 from database.models import Signal, SignalEvent, SignalEvaluation, SignalRevision
+from services.telegram_notifier import TelegramNotifier
 
 logger = logging.getLogger(__name__)
 
 class SignalTracker:
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, notifier: Optional[TelegramNotifier] = None):
         self.db = db
+        self.notifier = notifier or TelegramNotifier()
+
+    def _notify(self, event_type: str, signal: Signal, price: Decimal, r_mult: Any = 0.0, notes: str = ""):
+        try:
+            info = {
+                "side": signal.side,
+                "entry_type": signal.entry_type,
+                "entry_price": str(signal.entry_price),
+                "price": str(price),
+                "r_mult": str(r_mult),
+                "notes": notes
+            }
+            msg = self.notifier.format_lifecycle_event(event_type, info)
+            self.notifier.send_message_sync(msg)
+        except Exception as e:
+            logger.warning(f"Error dispatching lifecycle Telegram notification: {e}")
 
     def update_all_signals(self, market: Dict[str, Any], current_time: datetime = None) -> List[Dict[str, Any]]:
         """Track active signals through their lifecycle with Auto-Breakeven,
@@ -56,6 +73,7 @@ class SignalTracker:
                 if touched:
                     sig.status = "MONITORING"
                     self._record_event(sig, "FILLED_SIMULATED", touch_price)
+                    self._notify("FILLED", sig, touch_price)
                     updated_events.append({"signal_id": str(sig.signal_id), "status": "FILLED_MONITORING"})
 
             # 2. Market Entry immediate transition to MONITORING
@@ -89,6 +107,7 @@ class SignalTracker:
                     sig.is_breakeven_set = True
                     self._record_event(sig, "BREAKEVEN_PROTECTED", be_price)
                     self._record_revision(sig, old_sl=old_sl, new_sl=be_price, reason="Auto-Breakeven activated at +1.2R")
+                    self._notify("BREAKEVEN", sig, be_price)
                     updated_events.append({"signal_id": str(sig.signal_id), "status": "BREAKEVEN_SET"})
 
                 # B. Dynamic Trailing Stop for 1:5+ Runner
@@ -100,6 +119,7 @@ class SignalTracker:
                         sig.stop_loss = target_trail
                         self._record_event(sig, "TRAILING_STOP_UPDATED", target_trail)
                         self._record_revision(sig, old_sl=old_sl, new_sl=target_trail, reason="Trailing stop locked +1.5R at +3.0R runner")
+                        self._notify("TRAILING", sig, target_trail)
 
                 if float_r >= Decimal("4.5"):
                     # Lock in +3.0R
@@ -109,6 +129,7 @@ class SignalTracker:
                         sig.stop_loss = target_trail
                         self._record_event(sig, "TRAILING_STOP_UPDATED", target_trail)
                         self._record_revision(sig, old_sl=old_sl, new_sl=target_trail, reason="Trailing stop locked +3.0R at +4.5R runner")
+                        self._notify("TRAILING", sig, target_trail)
 
                 # C. Check TP & SL Hits
                 tp_runner_hit = False
@@ -141,12 +162,14 @@ class SignalTracker:
                     achieved_r = sig.max_r_multiple or Decimal("5.0")
                     self._record_event(sig, "TP_RUNNER_HIT", sig.take_profit_3)
                     self._record_eval(sig, "VALID_SETUP", "TP_HIT", "Full 1:5+ Runner TP achieved! Macro trend captured.", r_mult=achieved_r)
+                    self._notify("TP_HIT", sig, sig.take_profit_3, r_mult=achieved_r, notes="Full 1:5+ Runner TP achieved!")
                     updated_events.append({"signal_id": str(sig.signal_id), "status": "TP_RUNNER_HIT"})
                 elif tp_base_hit and not sig.take_profit_3:
                     sig.status = "TP_HIT"
                     sig.closed_at = now
                     self._record_event(sig, "TP_HIT", sig.take_profit)
                     self._record_eval(sig, "VALID_SETUP", "TP_HIT", "Take Profit achieved.", r_mult=sig.risk_reward)
+                    self._notify("TP_HIT", sig, sig.take_profit, r_mult=sig.risk_reward, notes="Take Profit achieved.")
                     updated_events.append({"signal_id": str(sig.signal_id), "status": "TP_HIT"})
                 elif sl_hit:
                     sig.closed_at = now
@@ -157,11 +180,13 @@ class SignalTracker:
                             achieved_r = Decimal(str(round(float(sig.max_r_multiple) * 0.7, 2)))
                             self._record_event(sig, "TRAILING_STOP_EXIT", sig.stop_loss)
                             self._record_eval(sig, "VALID_SETUP", "TP_HIT", f"Closed in profit by trailing stop (+{achieved_r}R).", r_mult=achieved_r)
+                            self._notify("TP_HIT", sig, sig.stop_loss, r_mult=achieved_r, notes="Closed in profit by trailing stop.")
                             updated_events.append({"signal_id": str(sig.signal_id), "status": "TRAILING_STOP_EXIT"})
                         else:
                             sig.status = "BREAKEVEN"
                             self._record_event(sig, "BREAKEVEN_EXIT", sig.stop_loss)
                             self._record_eval(sig, "VALID_SETUP", "BREAKEVEN", "Capital protected: closed at Breakeven.", r_mult=Decimal("0.0"))
+                            self._notify("BREAKEVEN", sig, sig.stop_loss, r_mult=Decimal("0.0"), notes="Closed at Breakeven.")
                             updated_events.append({"signal_id": str(sig.signal_id), "status": "BREAKEVEN"})
                     else:
                         # Hit real Stop Loss
@@ -177,6 +202,7 @@ class SignalTracker:
                             notes = "Analisa VALID: Setup sempat berjalan searah namun berbalik sebelum TP."
 
                         self._record_eval(sig, validity, "SL_HIT", notes, r_mult=Decimal("-1.0"))
+                        self._notify("SL_HIT", sig, sig.stop_loss, r_mult=Decimal("-1.0"), notes=notes)
                         updated_events.append({"signal_id": str(sig.signal_id), "status": "SL_HIT"})
 
         self.db.commit()

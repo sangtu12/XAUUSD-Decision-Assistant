@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     MAX_STOP_DISTANCE_POINTS: Decimal = Field(default=Decimal("500.0"))
     ALLOW_EXTREME_VOLATILITY: bool = Field(default=False)
     DEFAULT_MAX_LIFETIME_BARS_M5: int = Field(default=36)
+    SESSION_FILTER_ENABLED: bool = Field(default=True)
+    RISK_PER_TRADE_PERCENT: Decimal = Field(default=Decimal("1.0"))
+    ACCOUNT_EQUITY_FALLBACK: Decimal = Field(default=Decimal("1000.0"))
     
     # Telegram Notifications
     TELEGRAM_BOT_TOKEN: str = Field(default="")

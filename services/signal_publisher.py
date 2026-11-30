@@ -9,6 +9,7 @@ from database.models import (
     StrategySetup, Signal, SignalSnapshot, SignalEvent, NotificationLog
 )
 from services.telegram_notifier import TelegramNotifier
+from engine.session_filter import MarketSessionFilter
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,7 @@ class SignalPublisher:
         self.db.add(event)
 
         # 5. Telegram Notification
+        session_name, _, session_desc = MarketSessionFilter.get_session()
         msg_payload = {
             "strategy_name": setup.strategy_name,
             "entry_type": entry_type,
@@ -121,7 +123,9 @@ class SignalPublisher:
             "take_profit_3": str(take_profit_3) if take_profit_3 else "",
             "risk_reward": str(risk_reward),
             "spread": f"{round(market_data.get('ask', 0) - market_data.get('bid', 0), 2)}",
-            "rationale": setup_data.get("rationale", "")
+            "rationale": setup_data.get("rationale", ""),
+            "session": session_name,
+            "lot_info": entry_plan.get("risk_info")
         }
         formatted_msg = self.notifier.format_signal_message(msg_payload)
         telegram_sent = await self.notifier.send_message(formatted_msg)

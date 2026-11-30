@@ -2,6 +2,7 @@ import logging
 from typing import Dict, Any, Tuple
 from config.settings import settings
 from collector.news_filter import NewsFilter
+from engine.session_filter import MarketSessionFilter
 
 logger = logging.getLogger(__name__)
 
@@ -50,5 +51,11 @@ class RiskEngine:
         is_news_blackout, news_reason = NewsFilter.is_news_blackout()
         if is_news_blackout:
             return False, f"BLOCKED_BY_NEWS_GATE: {news_reason}"
+
+        # 8. Market Session Filter Gate (London & New York Sessions)
+        if getattr(settings, "SESSION_FILTER_ENABLED", True):
+            session_name, is_session_active, session_desc = MarketSessionFilter.get_session()
+            if not is_session_active:
+                return False, f"BLOCKED_BY_SESSION_GATE: {session_name} - {session_desc}"
 
         return True, "RISK_VALID"

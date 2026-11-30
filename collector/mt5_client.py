@@ -111,6 +111,75 @@ class MT5Client:
             "digits": info.digits,
             "trade_tick_size": info.trade_tick_size,
             "trade_contract_size": info.trade_contract_size,
+            "volume_min": info.volume_min,
+            "volume_max": info.volume_max,
+            "volume_step": info.volume_step,
+        }
+
+    def get_account_info(self) -> Optional[Dict[str, Any]]:
+        """Fetch current account balance, equity, and leverage."""
+        if not self.initialized or not self._mt5:
+            return None
+        acc = self._mt5.account_info()
+        if acc is None:
+            return None
+        return {
+            "login": acc.login,
+            "balance": acc.balance,
+            "equity": acc.equity,
+            "currency": acc.currency,
+            "leverage": acc.leverage,
+        }
+
+    def calculate_lot_size(
+        self,
+        symbol: str,
+        entry_price: float,
+        stop_loss: float,
+        side: str = "BUY",
+        risk_pct: float = 1.0
+    ) -> Dict[str, Any]:
+        """Calculates exact lot size based on account equity and stop loss distance."""
+        acc = self.get_account_info()
+        equity = acc.get("equity", 1000.0) if acc else 1000.0
+        currency = acc.get("currency", "USD") if acc else "USD"
+        target_risk_val = equity * (risk_pct / 100.0)
+
+        sym_info = self.get_symbol_info(symbol)
+        min_lot = sym_info.get("volume_min", 0.01) if sym_info else 0.01
+        max_lot = sym_info.get("volume_max", 20.0) if sym_info else 20.0
+
+        risk_dist = abs(entry_price - stop_loss)
+        lot = min_lot
+
+        # Try MT5 native order_calc_profit for currency-accurate loss
+        loss_001 = 0.0
+        if self.initialized and self._mt5:
+            try:
+                order_type = self._mt5.ORDER_TYPE_BUY if side.upper() == "BUY" else self._mt5.ORDER_TYPE_SELL
+                p = self._mt5.order_calc_profit(order_type, symbol, min_lot, entry_price, stop_loss)
+                if p is not None:
+                    loss_001 = abs(p)
+            except Exception as e:
+                logger.debug(f"order_calc_profit exception: {e}")
+
+        if loss_001 > 0:
+            raw_lot = (target_risk_val / loss_001) * min_lot
+            lot = round(raw_lot, 2)
+        elif risk_dist > 0:
+            # Fallback 1 lot = 100 oz contract size
+            contract_size = sym_info.get("trade_contract_size", 100.0) if sym_info else 100.0
+            raw_lot = target_risk_val / (risk_dist * contract_size)
+            lot = round(raw_lot, 2)
+
+        lot = max(min_lot, min(lot, max_lot))
+
+        return {
+            "recommended_lot": lot,
+            "risk_amount": round(target_risk_val, 2),
+            "currency": currency,
+            "risk_percent": risk_pct,
+            "equity": round(equity, 2)
         }
 
     def fetch_rates(self, symbol: str, timeframe_str: str, count: int = 100) -> Optional[pd.DataFrame]:

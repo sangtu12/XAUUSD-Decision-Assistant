@@ -104,5 +104,44 @@ class TestCoreEngine(unittest.TestCase):
         self.assertIsNotNone(plan)
         self.assertEqual(plan["selected_type"], "MARKET")
 
+    def test_session_filter_boundaries(self):
+        from engine.session_filter import MarketSessionFilter
+        from datetime import datetime, timezone
+
+        # London: 08:30 UTC
+        dt_london = datetime(2026, 6, 1, 8, 30, tzinfo=timezone.utc)
+        name, active, _ = MarketSessionFilter.get_session(dt_london)
+        self.assertEqual(name, "LONDON")
+        self.assertTrue(active)
+
+        # Overlap: 13:00 UTC
+        dt_overlap = datetime(2026, 6, 1, 13, 0, tzinfo=timezone.utc)
+        name, active, _ = MarketSessionFilter.get_session(dt_overlap)
+        self.assertEqual(name, "LONDON_NY_OVERLAP")
+        self.assertTrue(active)
+
+        # Asian: 03:00 UTC
+        dt_asian = datetime(2026, 6, 1, 3, 0, tzinfo=timezone.utc)
+        name, active, _ = MarketSessionFilter.get_session(dt_asian)
+        self.assertEqual(name, "ASIAN_OFF_HOURS")
+        self.assertFalse(active)
+
+    def test_risk_session_gate(self):
+        from unittest.mock import patch
+        market = {"bid": 3500.0, "ask": 3500.20}
+        regime = {"volatility_regime": "NORMAL"}
+        valid_plan = {"entry_price": 3500.20, "stop_loss": 3497.0, "take_profit": 3510.0}
+
+        # Mock Asian session
+        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("ASIAN_OFF_HOURS", False, "Off hours")):
+            ok, reason = RiskEngine.validate_plan(valid_plan, market, regime)
+            self.assertFalse(ok)
+            self.assertIn("BLOCKED_BY_SESSION_GATE", reason)
+
+        # Mock London session
+        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("LONDON", True, "London Open")):
+            ok, reason = RiskEngine.validate_plan(valid_plan, market, regime)
+            self.assertTrue(ok)
+
 if __name__ == "__main__":
     unittest.main()

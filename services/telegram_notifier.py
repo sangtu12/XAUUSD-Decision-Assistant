@@ -87,14 +87,33 @@ class TelegramNotifier:
         if tp3:
             tp_text += f"\n🚀 <b>TP 3 Runner (1:5+)</b>: <code>{tp3}</code>"
 
+        session_line = ""
+        session = signal_data.get("session")
+        if session:
+            session_line = f"🌐 <b>Session</b>: <code>{html.escape(session)}</code>\n"
+
+        lot_line = ""
+        lot_info = signal_data.get("lot_info")
+        if lot_info:
+            rec_lot = lot_info.get("recommended_lot", 0.01)
+            risk_pct = lot_info.get("risk_percent", 1.0)
+            risk_amt = lot_info.get("risk_amount", 0.0)
+            curr = lot_info.get("currency", "USD")
+            lot_line = (
+                f"💰 <b>Risk ({risk_pct}%)</b>: <code>{risk_amt:,.2f} {curr}</code>\n"
+                f"📦 <b>Recommended Lot</b>: <code>{rec_lot} Lot</code>\n"
+            )
+
         msg = (
             f"<b>{icon} XAUUSD SIGNAL: {order_type} {side}</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"
             f"🎯 <b>Strategy</b>: <code>{strat}</code>\n"
+            f"{session_line}"
             f"📍 <b>Entry</b>: <code>{signal_data.get('entry_price', '0.0')}</code>\n"
             f"🛑 <b>Stop Loss</b>: <code>{signal_data.get('stop_loss', '0.0')}</code>\n"
             f"{tp_text}\n"
             f"⚖️ <b>Risk/Reward</b>: <code>1:{signal_data.get('risk_reward', '2.0')}</code>\n"
+            f"{lot_line}"
             f"🛡️ <b>Breakeven</b>: Auto-trail saat mencapai +1.2R\n"
             f"📊 <b>Spread</b>: <code>{signal_data.get('spread', 'N/A')}</code>\n"
             f"━━━━━━━━━━━━━━━━━━━━━\n"

@@ -114,6 +114,16 @@ class MonitoringEngine:
                         logger.info(f"Setup rejected by Risk Engine: {risk_reason}")
                         continue
 
+                    # Dynamic Risk & Recommended Lot Size Calculation
+                    lot_info = self.mt5.calculate_lot_size(
+                        symbol=gold_symbol,
+                        entry_price=float(entry_plan.get("entry_price", 0.0)),
+                        stop_loss=float(entry_plan.get("stop_loss", 0.0)),
+                        side=setup.get("direction", "BUY"),
+                        risk_pct=float(getattr(settings, "RISK_PER_TRADE_PERCENT", 1.0))
+                    )
+                    entry_plan["risk_info"] = lot_info
+
                     # Publish signal & store immutable snapshot
                     sig = await publisher.publish_signal(
                         setup_data=setup,

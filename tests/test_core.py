@@ -63,6 +63,12 @@ class TestCoreEngine(unittest.TestCase):
         self.assertFalse(invalid_spread)
 
     def test_risk_engine(self):
+        # Pin the session gate so the result does not depend on the wall clock
+        from unittest.mock import patch
+        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("LONDON", True, "London Open")):
+            self._check_risk_engine()
+
+    def _check_risk_engine(self):
         market = {"bid": 3500.0, "ask": 3500.30}
         regime = {"volatility_regime": "NORMAL"}
         
@@ -125,6 +131,22 @@ class TestCoreEngine(unittest.TestCase):
         name, active, _ = MarketSessionFilter.get_session(dt_asian)
         self.assertEqual(name, "ASIAN_OFF_HOURS")
         self.assertFalse(active)
+
+    def test_session_filter_winter_dst_shift(self):
+        from engine.session_filter import MarketSessionFilter
+        from datetime import datetime, timezone
+
+        # January (GMT/EST): London opens 08:00 UTC, so 07:30 UTC is still off-hours
+        name, active, _ = MarketSessionFilter.get_session(datetime(2026, 1, 15, 7, 30, tzinfo=timezone.utc))
+        self.assertEqual(name, "ASIAN_OFF_HOURS")
+        self.assertFalse(active)
+        # NY opens 13:00 UTC in winter -> 12:30 UTC is still London only
+        name, _, _ = MarketSessionFilter.get_session(datetime(2026, 1, 15, 12, 30, tzinfo=timezone.utc))
+        self.assertEqual(name, "LONDON")
+        # 21:30 UTC is still New York session in winter (closes 22:00 UTC)
+        name, active, _ = MarketSessionFilter.get_session(datetime(2026, 1, 15, 21, 30, tzinfo=timezone.utc))
+        self.assertEqual(name, "NEW_YORK")
+        self.assertTrue(active)
 
     def test_risk_session_gate(self):
         from unittest.mock import patch

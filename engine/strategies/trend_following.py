@@ -26,7 +26,7 @@ class TrendFollowingStrategy(BaseStrategy):
         if len(df_h1) < 50 or len(df_m15) < 50 or len(df_m5) < 50:
             return candidates
 
-        # 1. Macro Bias on H1/H4
+        # 1. Macro Bias on H1 (H4 is not used by this strategy)
         h1_last = df_h1.iloc[-2]  # last closed bar
         h1_bias = "BUY" if h1_last["close"] > h1_last.get("ema_50", h1_last["close"]) else "SELL"
 

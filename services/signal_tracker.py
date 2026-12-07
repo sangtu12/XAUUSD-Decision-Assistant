@@ -83,10 +83,7 @@ class SignalTracker:
 
             # 3. Active Position Monitoring (Auto-Breakeven, Trailing Stop, Multi-Target)
             if sig.status == "MONITORING":
-                current_price = bid if sig.side == "BUY" else ask
-                init_risk = abs(sig.entry_price - sig.stop_loss)
-                if init_risk <= 0:
-                    init_risk = Decimal("1.0")
+                init_risk = self._initial_risk(sig)
 
                 # Compute current floating R
                 if sig.side == "BUY":
@@ -155,6 +152,20 @@ class SignalTracker:
                     if ask >= sig.stop_loss:
                         sl_hit = True
 
+                # Intermediate targets (TP1/TP2) while running for TP3: record once
+                # and notify so the user can take partials manually.
+                if sig.take_profit_3 and not sl_hit:
+                    for label, level in (("TP1_REACHED", sig.take_profit), ("TP2_REACHED", sig.take_profit_2)):
+                        if level is None:
+                            continue
+                        reached = (sig.side == "BUY" and bid >= level) or (sig.side == "SELL" and ask <= level)
+                        if reached and not self._has_event(sig, label):
+                            level_r = Decimal(str(round(float(abs(level - sig.entry_price) / init_risk), 2)))
+                            self._record_event(sig, label, level)
+                            self._notify("TP_PARTIAL", sig, level, r_mult=level_r,
+                                         notes=f"{label.split('_')[0]} tercapai, posisi lanjut menuju TP3.")
+                            updated_events.append({"signal_id": str(sig.signal_id), "status": label})
+
                 # Resolution
                 if tp_runner_hit:
                     sig.status = "TP_HIT"
@@ -174,10 +185,15 @@ class SignalTracker:
                 elif sl_hit:
                     sig.closed_at = now
                     if sig.is_breakeven_set:
-                        # Stopped out in Breakeven or Trailing profit
-                        if sig.max_r_multiple and sig.max_r_multiple >= Decimal("2.0"):
+                        # Stopped out in Breakeven or Trailing profit: R is measured
+                        # at the actual (moved) stop level against the initial risk.
+                        if sig.side == "BUY":
+                            exit_r = (sig.stop_loss - sig.entry_price) / init_risk
+                        else:
+                            exit_r = (sig.entry_price - sig.stop_loss) / init_risk
+                        achieved_r = Decimal(str(round(float(exit_r), 2)))
+                        if achieved_r >= Decimal("1.0"):
                             sig.status = "TP_HIT"
-                            achieved_r = Decimal(str(round(float(sig.max_r_multiple) * 0.7, 2)))
                             self._record_event(sig, "TRAILING_STOP_EXIT", sig.stop_loss)
                             self._record_eval(sig, "VALID_SETUP", "TP_HIT", f"Closed in profit by trailing stop (+{achieved_r}R).", r_mult=achieved_r)
                             self._notify("TP_HIT", sig, sig.stop_loss, r_mult=achieved_r, notes="Closed in profit by trailing stop.")
@@ -207,6 +223,25 @@ class SignalTracker:
 
         self.db.commit()
         return updated_events
+
+    def _initial_risk(self, signal: Signal) -> Decimal:
+        """Risk distance at publication. stop_loss is moved by breakeven/trailing,
+        so the original SL is taken from the earliest SL revision when one exists."""
+        first_rev = (
+            self.db.query(SignalRevision)
+            .filter(SignalRevision.signal_id == signal.signal_id, SignalRevision.old_sl.isnot(None))
+            .order_by(SignalRevision.revision_id.asc())
+            .first()
+        )
+        original_sl = first_rev.old_sl if first_rev else signal.stop_loss
+        risk = abs(signal.entry_price - original_sl)
+        return risk if risk > 0 else Decimal("1.0")
+
+    def _has_event(self, signal: Signal, event_type: str) -> bool:
+        return self.db.query(SignalEvent).filter(
+            SignalEvent.signal_id == signal.signal_id,
+            SignalEvent.event_type == event_type
+        ).first() is not None
 
     def _record_event(self, signal: Signal, event_type: str, price: Decimal):
         evt = SignalEvent(
@@ -250,4 +285,4 @@ class SignalTracker:
             existing.r_multiple = r_mult
             existing.notes = notes
             existing.evaluated_at = datetime.utcnow()
-            self.db.add(ev)
+            self.db.add(existing)

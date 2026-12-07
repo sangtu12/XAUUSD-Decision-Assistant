@@ -151,6 +151,53 @@ class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(eval_record.trade_outcome, "BREAKEVEN")
         self.assertEqual(eval_record.setup_validity, "VALID_SETUP")
 
+    async def test_runner_trailing_exit_uses_actual_stop_r(self):
+        setup_data = {
+            "strategy": "TrendFollowing",
+            "direction": "BUY",
+            "fingerprint": f"TEST_TRAIL_{datetime.utcnow().timestamp()}",
+            "rationale": "Test trailing exit R and TP1 milestone"
+        }
+        entry_plan = {
+            "selected_type": "MARKET",
+            "entry_price": 3500.0,
+            "stop_loss": 3490.0,  # risk = 10.0
+            "take_profit": 3520.0,
+            "take_profit_2": 3535.0,
+            "take_profit_3": 3550.0,
+            "risk_reward": 2.0,
+            "reference_price": 3500.0
+        }
+        sig = await self.publisher.publish_signal(
+            setup_data=setup_data,
+            entry_plan=entry_plan,
+            features_snapshot={},
+            regime_snapshot={"trend_regime": "BULLISH", "volatility_regime": "NORMAL"},
+            market_data={"bid": 3500.00, "ask": 3500.30, "spread": 30}
+        )
+        self.tracker.update_all_signals({"bid": 3500.00, "ask": 3500.30})
+
+        # +3.1R: breakeven + trailing lock at +1.5R (3515), TP1 milestone recorded
+        events = self.tracker.update_all_signals({"bid": 3531.00, "ask": 3531.30})
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "MONITORING")
+        self.assertEqual(sig.stop_loss, Decimal("3515.0"))
+        self.assertIn("TP1_REACHED", [e["status"] for e in events])
+        self.assertEqual(float(sig.max_r_multiple), 3.1)
+
+        # Same price again: max R must not inflate after SL moved, TP1 not re-recorded
+        events = self.tracker.update_all_signals({"bid": 3531.00, "ask": 3531.30})
+        self.db.refresh(sig)
+        self.assertEqual(float(sig.max_r_multiple), 3.1)
+        self.assertNotIn("TP1_REACHED", [e["status"] for e in events])
+
+        # Pullback hits trailing stop -> exit at actual +1.5R
+        self.tracker.update_all_signals({"bid": 3514.00, "ask": 3514.30})
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "TP_HIT")
+        eval_record = self.db.query(SignalEvaluation).filter(SignalEvaluation.signal_id == sig.signal_id).first()
+        self.assertEqual(float(eval_record.r_multiple), 1.5)
+
     async def test_invalid_setup_immediate_sl(self):
         setup_data = {
             "strategy": "LiquiditySweep",

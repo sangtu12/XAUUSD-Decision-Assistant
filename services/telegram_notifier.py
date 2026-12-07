@@ -140,6 +140,9 @@ class TelegramNotifier:
         elif event_type == "TP_HIT":
             header = "🎯 <b>XAUUSD: TAKE PROFIT HIT!</b>"
             detail = f"Target reached at <code>{price}</code> (+{r_mult}R captured).\n{notes}"
+        elif event_type == "TP_PARTIAL":
+            header = "✅ <b>XAUUSD: INTERMEDIATE TARGET REACHED</b>"
+            detail = f"Level <code>{price}</code> reached (+{r_mult}R). Consider partial close.\n{notes}"
         elif event_type == "SL_HIT":
             header = "🛑 <b>XAUUSD: STOP LOSS HIT</b>"
             detail = f"Exited at <code>{price}</code> (-1.0R).\n{notes}"

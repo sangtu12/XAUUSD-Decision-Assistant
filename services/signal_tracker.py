@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 
+from collector.news_filter import NewsFilter
 from database.models import Signal, SignalEvent, SignalEvaluation, SignalRevision
 from services.telegram_notifier import TelegramNotifier
 
@@ -43,8 +44,27 @@ class SignalTracker:
             Signal.status.in_(["WAITING_FOR_ENTRY", "MONITORING", "PUBLISHED"])
         ).all()
 
+        news_blocked, news_reason = (False, None)
+        if any(s.status == "WAITING_FOR_ENTRY" for s in active_signals):
+            try:
+                news_blocked, news_reason = NewsFilter.is_news_blackout(check_time=now)
+            except Exception as e:
+                logger.warning(f"News check failed in tracker: {e}")
+
         for sig in active_signals:
             # 1. Direct Limit: Waiting for entry touch
+            if sig.status == "WAITING_FOR_ENTRY" and news_blocked:
+                # High-impact news window: do not let a pending limit fill into the spike
+                check_price = bid if sig.side == "BUY" else ask
+                sig.status = "EXPIRED"
+                sig.closed_at = now
+                self._record_event(sig, "EXPIRED_NEWS_BLACKOUT", check_price)
+                self._record_eval(sig, "INCOMPLETE_SETUP", "EXPIRED", f"Pending limit cancelled before news: {news_reason}")
+                self._notify("EXPIRED", sig, check_price,
+                             notes=f"Batalkan pending order: berita high-impact ({news_reason}).")
+                updated_events.append({"signal_id": str(sig.signal_id), "status": "EXPIRED"})
+                continue
+
             if sig.status == "WAITING_FOR_ENTRY":
                 # Target reached before entry touched -> Incomplete setup / Missed Opportunity
                 target_reached = False

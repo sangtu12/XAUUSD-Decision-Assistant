@@ -12,10 +12,7 @@ from collector.data_quality import DataQualityService
 from collector.candle_builder import CandleNormalizer
 from engine.feature_engine import FeatureEngine
 from engine.regime_detector import RegimeDetector
-from engine.strategies.trend_following import TrendFollowingStrategy
-from engine.strategies.liquidity_sweep import LiquiditySweepStrategy
-from engine.strategies.breakout_retest import BreakoutRetestStrategy
-from engine.strategies.order_block_fvg import OrderBlockFVGStrategy
+from engine.strategies.registry import build_strategies
 from engine.entry_planner import EntryPlanner
 from engine.risk_engine import RiskEngine
 from engine.session_filter import MarketSessionFilter
@@ -36,12 +33,8 @@ class MonitoringEngine:
         self.data_quality = DataQualityService(
             max_spread_cents=float(settings.MAX_SPREAD_CENTS)
         )
-        self.strategies = [
-            TrendFollowingStrategy(),
-            LiquiditySweepStrategy(),
-            BreakoutRetestStrategy(),
-            OrderBlockFVGStrategy()
-        ]
+        self.strategies = build_strategies()
+        logger.info(f"Enabled strategies: {', '.join(s.name for s in self.strategies)}")
         self.notifier = TelegramNotifier()
         self.last_pulse_hour: Optional[int] = None
         self.is_running = False

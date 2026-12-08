@@ -36,15 +36,13 @@ import numpy as np
 import pandas as pd
 
 from config.settings import settings
+from collector.news_filter import NewsFilter
 from engine.entry_planner import EntryPlanner
 from engine.feature_engine import FeatureEngine
 from engine.regime_detector import RegimeDetector
 from engine.risk_engine import RiskEngine
 from engine.session_filter import MarketSessionFilter
-from engine.strategies.breakout_retest import BreakoutRetestStrategy
-from engine.strategies.liquidity_sweep import LiquiditySweepStrategy
-from engine.strategies.order_block_fvg import OrderBlockFVGStrategy
-from engine.strategies.trend_following import TrendFollowingStrategy
+from engine.strategies.registry import build_strategies
 
 logger = logging.getLogger(__name__)
 
@@ -98,12 +96,8 @@ class _Frame:
 
 class HistoricalBacktestEngine:
     def __init__(self, strategies: Optional[List[Any]] = None):
-        self.strategies = strategies or [
-            TrendFollowingStrategy(),
-            LiquiditySweepStrategy(),
-            BreakoutRetestStrategy(),
-            OrderBlockFVGStrategy()
-        ]
+        # Default: the same strategies the live loop runs (ENABLED_STRATEGIES)
+        self.strategies = strategies or build_strategies()
 
     def run_backtest(
         self,
@@ -281,9 +275,10 @@ class HistoricalBacktestEngine:
             by_bar[od["created_idx"]].append(od)
 
         state = _State(initial_balance_usd, risk_per_trade_pct, exit_policy)
+        news = bool(signals.get("gates_applied", {}).get("news", False))
         for i in range(signals["start_idx"], n):
             bar = _Bar(i, b["open"][i], b["high"][i], b["low"][i], b["close"][i], b["spread"][i], b["utc_close"][i])
-            self._process_orders(state, bar, slippage_usd, lifetime)
+            self._process_orders(state, bar, slippage_usd, lifetime, news)
             self._process_trades(state, bar, slippage_usd)
             for od in by_bar.get(i, ()):
                 if od["entry_type"] == "MARKET":
@@ -302,13 +297,19 @@ class HistoricalBacktestEngine:
             "slippage_usd": slippage_usd,
             "limit_lifetime_bars": lifetime,
             "session_gate": applied.get("session", True),
-            "news_gate": "NFP rule only (same as live RiskEngine)" if applied.get("news", True) else False,
+            "news_gate": ("high-impact USD calendar where stored, NFP rule fallback (same as live RiskEngine)"
+                          if applied.get("news", True) else False),
             "risk_per_trade_pct": risk_per_trade_pct,
         })
 
     @staticmethod
-    def _process_orders(state, bar, slippage, lifetime):
+    def _process_orders(state, bar, slippage, lifetime, news=False):
         still = []
+        # Like SignalTracker: pending limits are cancelled when a news blackout starts
+        if news and state.pending and NewsFilter.is_news_blackout(check_time=bar.time_utc - timedelta(minutes=5))[0]:
+            state.counts["limit_cancelled_news"] += len(state.pending)
+            state.pending = []
+            return
         for od in state.pending:
             # Wall-clock lifetime like the live Signal.expires_at (bars stop counting over weekends)
             if bar.time_utc - timedelta(minutes=5) >= od["signal_time"] + timedelta(minutes=5 * lifetime):
@@ -543,6 +544,7 @@ def _report(state: _State, balance: float, data_info: Dict[str, Any], assumption
             "limit_fill_rate_pct": round(state.counts["limit_filled"] / limits * 100.0, 2) if limits else 0.0,
             "limit_expired_lifetime": state.counts["limit_expired_lifetime"],
             "limit_expired_tp_first": state.counts["limit_expired_tp_first"],
+            "limit_cancelled_news": state.counts["limit_cancelled_news"],
             "pending_at_end": len(state.pending),
             "open_trades_at_end": len(state.trades_open),
         },

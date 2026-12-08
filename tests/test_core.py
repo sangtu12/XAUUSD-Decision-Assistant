@@ -65,7 +65,8 @@ class TestCoreEngine(unittest.TestCase):
     def test_risk_engine(self):
         # Pin the session gate so the result does not depend on the wall clock
         from unittest.mock import patch
-        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("LONDON", True, "London Open")):
+        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("LONDON", True, "London Open")), \
+                patch("collector.news_filter.NewsFilter.is_news_blackout", return_value=(False, None)):
             self._check_risk_engine()
 
     def _check_risk_engine(self):
@@ -160,8 +161,9 @@ class TestCoreEngine(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("BLOCKED_BY_SESSION_GATE", reason)
 
-        # Mock London session
-        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("LONDON", True, "London Open")):
+        # Mock London session (news pinned clear: the live calendar must not decide this test)
+        with patch("engine.session_filter.MarketSessionFilter.get_session", return_value=("LONDON", True, "London Open")), \
+                patch("collector.news_filter.NewsFilter.is_news_blackout", return_value=(False, None)):
             ok, reason = RiskEngine.validate_plan(valid_plan, market, regime)
             self.assertTrue(ok)
 

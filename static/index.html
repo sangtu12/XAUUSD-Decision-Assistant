@@ -179,28 +179,16 @@
           <i data-lucide="layers" class="w-4 h-4 text-amber-400"></i>
           Active Strategy Matrix (Blueprint Section 6)
         </h3>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-          <div class="p-3 rounded-xl bg-slate-800/60 border border-slate-700/60">
-            <div class="font-bold text-white mb-1 flex items-center justify-between">
-              Trend Following
-              <span class="text-[10px] text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded">Active</span>
-            </div>
-            <p class="text-slate-400 text-[11px] leading-relaxed">H4/H1 bias filter + M15 EMA 20/50 pullback + M5 trigger confirmation.</p>
+        <div id="strategyMatrix" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
+          <div class="text-slate-500 text-[11px]">Memuat strategi...</div>
+        </div>
+        <div class="mt-4 pt-3 border-t border-slate-800">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-2 flex items-center gap-1.5">
+            <i data-lucide="calendar-clock" class="w-3.5 h-3.5 text-amber-400"></i>
+            Berita High-Impact USD (blackout <span id="newsWindow">±30</span> menit)
           </div>
-          <div class="p-3 rounded-xl bg-slate-800/60 border border-slate-700/60">
-            <div class="font-bold text-white mb-1 flex items-center justify-between">
-              Liquidity Sweep
-              <span class="text-[10px] text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded">Active</span>
-            </div>
-            <p class="text-slate-400 text-[11px] leading-relaxed">M15 Swing High/Low liquidity pool breach + M5 MSS/CHoCH reclaim.</p>
-          </div>
-          <div class="p-3 rounded-xl bg-slate-800/60 border border-slate-700/60">
-            <div class="font-bold text-white mb-1 flex items-center justify-between">
-              Breakout & Retest
-              <span class="text-[10px] text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded">Active</span>
-            </div>
-            <p class="text-slate-400 text-[11px] leading-relaxed">H1 Key S/R displacement close + M15 retest rejection.</p>
-          </div>
+          <div id="newsStatus" class="text-[11px] mb-1.5"></div>
+          <div id="newsList" class="flex flex-col gap-1 text-[11px] text-slate-300"></div>
         </div>
       </div>
 
@@ -261,7 +249,7 @@
           <div id="signalList" class="flex flex-col gap-3">
             <div class="text-center py-10 text-slate-500 text-xs">
               <i data-lucide="shield-check" class="w-8 h-8 mx-auto mb-2 text-slate-600"></i>
-              No active signals published.<br>All 4 strategies scanning market conditions...
+              No active signals published.<br>Enabled strategies scanning market conditions...
             </div>
           </div>
         </div>
@@ -288,13 +276,17 @@
               </span>
               <span class="text-[10px] sm:text-[11px] text-slate-400 font-mono">XAUUSD Multi-TF</span>
             </div>
-            <p class="text-slate-400 text-[11px] leading-relaxed">Simulasi realistis 4 strategi dengan gate yang sama seperti live (spread, RR, SL, sesi, berita), limit order + expiry, BE/trailing, tanpa lookahead.</p>
+            <p class="text-slate-400 text-[11px] leading-relaxed">Simulasi realistis dengan gate yang sama seperti live (spread, RR, SL, sesi, berita), limit order + expiry, BE/trailing, tanpa lookahead.</p>
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
               <select id="backtestBars" class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-2 text-xs focus:ring-1 focus:ring-amber-500">
                 <option value="3">3 Hari</option>
                 <option value="7" selected>7 Hari</option>
                 <option value="30">30 Hari</option>
                 <option value="90">90 Hari</option>
+              </select>
+              <select id="backtestStrategies" class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-2 text-xs focus:ring-1 focus:ring-amber-500">
+                <option value="" selected>Strategi aktif (live)</option>
+                <option value="all">Semua strategi</option>
               </select>
               <button id="runBacktestBtn" onclick="runBacktest()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 font-bold text-slate-950 transition flex items-center justify-center gap-1.5 shadow text-xs">
                 <i data-lucide="play" class="w-3.5 h-3.5 shrink-0"></i>
@@ -647,7 +639,7 @@
         list.innerHTML = `
           <div class="text-center py-10 text-slate-500 text-xs">
             <i data-lucide="shield-check" class="w-8 h-8 mx-auto mb-2 text-slate-600"></i>
-            No active signals published.<br>All 4 strategies scanning market conditions...
+            No active signals published.<br>Enabled strategies scanning market conditions...
           </div>`;
         lucide.createIcons();
         return;
@@ -783,7 +775,8 @@
       btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> Mensimulasikan...`;
 
       try {
-        const res = await fetch(`/api/backtest/run?days=${bars}`);
+        const strat = document.getElementById('backtestStrategies').value;
+        const res = await fetch(`/api/backtest/run?days=${bars}` + (strat ? `&strategies=${strat}` : ''));
         const data = await res.json();
 
         if (data.error) {
@@ -879,6 +872,48 @@
         setTimeout(() => { if (splash) splash.style.display = 'none'; }, 700);
       }
     }
+
+    function escapeHtml(t) {
+      return String(t).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    }
+
+    async function loadStrategies() {
+      try {
+        const data = await (await fetch('/api/strategies')).json();
+        document.getElementById('strategyMatrix').innerHTML = data.map(s => `
+          <div class="p-3 rounded-xl bg-slate-800/60 border ${s.enabled ? 'border-emerald-700/60' : 'border-slate-700/60 opacity-60'}">
+            <div class="font-bold text-white mb-1 flex items-center justify-between">
+              ${escapeHtml(s.label)}
+              <span class="text-[10px] px-1.5 py-0.5 rounded ${s.enabled ? 'text-emerald-400 bg-emerald-400/10' : 'text-slate-400 bg-slate-600/20'}">${s.enabled ? 'Active' : 'Off'}</span>
+            </div>
+            <p class="text-slate-400 text-[11px] leading-relaxed">${escapeHtml(s.description)}</p>
+          </div>`).join('');
+      } catch (e) { console.error('Error loading strategies:', e); }
+    }
+
+    async function loadNews() {
+      try {
+        const data = await (await fetch('/api/news/upcoming?hours=72')).json();
+        const w = data.window_minutes || {};
+        document.getElementById('newsWindow').textContent = w.before === w.after ? `±${w.before}` : `-${w.before}/+${w.after}`;
+        const status = document.getElementById('newsStatus');
+        if (data.blackout_active) {
+          status.innerHTML = `<span class="text-rose-400 font-bold">BLACKOUT AKTIF</span> <span class="text-slate-400">${escapeHtml(data.reason || '')}</span>`;
+        } else if (!data.feed_ok) {
+          status.innerHTML = `<span class="text-amber-400">Kalender tidak tersedia, hanya aturan NFP yang aktif.</span>`;
+        } else {
+          status.innerHTML = `<span class="text-emerald-400">Tidak ada blackout saat ini.</span>`;
+        }
+        const fmt = new Intl.DateTimeFormat(undefined, {weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'});
+        document.getElementById('newsList').innerHTML = data.events.length
+          ? data.events.map(e => `<div class="flex justify-between gap-3"><span>${escapeHtml(e.title)}</span><span class="font-mono text-slate-400">${fmt.format(new Date(e.time_utc))}</span></div>`).join('')
+          : '<div class="text-slate-500">Tidak ada berita high-impact USD dalam 72 jam.</div>';
+      } catch (e) { console.error('Error loading news:', e); }
+    }
+
+    loadStrategies();
+    loadNews();
+    setInterval(loadNews, 60000);
 
     // Initial load & Polling every 5 seconds
     fetchMarketCycle().finally(() => {

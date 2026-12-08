@@ -12,7 +12,7 @@ from database.models import Signal, StrategySetup, SignalEvent, SignalEvaluation
 from services.signal_publisher import SignalPublisher
 from services.signal_tracker import SignalTracker
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -21,8 +21,12 @@ class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
         self.publisher.notifier.send_message = AsyncMock(return_value=True)
         self.tracker = SignalTracker(self.db)
         self.tracker.notifier.send_message_sync = MagicMock(return_value=True)
+        # The live news calendar must not decide these tests
+        self.news = patch("services.signal_tracker.NewsFilter.is_news_blackout", return_value=(False, None))
+        self.news.start()
 
     def tearDown(self):
+        self.news.stop()
         self.db.close()
 
     async def test_limit_fill_and_tp(self):
@@ -169,6 +173,37 @@ class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
         self.tracker.update_all_signals({"bid": 3487.50, "ask": 3487.70})
         self.db.refresh(sig)
         self.assertEqual(sig.status, "EXPIRED")
+
+    async def test_pending_limit_cancelled_on_news_blackout(self):
+        sig = await self.publisher.publish_signal(
+            setup_data={
+                "strategy": "OrderBlockFVG",
+                "direction": "BUY",
+                "fingerprint": f"TEST_NEWS_CANCEL_{datetime.utcnow().timestamp()}",
+                "rationale": "Test news cancel",
+            },
+            entry_plan={
+                "selected_type": "BUY_LIMIT",
+                "entry_price": 3500.0,
+                "stop_loss": 3495.0,
+                "take_profit": 3505.0,
+                "risk_reward": 1.0,
+                "reference_price": 3503.0,
+            },
+            features_snapshot={},
+            regime_snapshot={"trend_regime": "BULLISH", "volatility_regime": "NORMAL"},
+            market_data={"bid": 3502.80, "ask": 3503.00, "spread": 20},
+        )
+        self.assertEqual(sig.status, "WAITING_FOR_ENTRY")
+        with patch("services.signal_tracker.NewsFilter.is_news_blackout",
+                   return_value=(True, "HIGH_IMPACT_NEWS_EVENT: CPI m/m")):
+            # Even a touch of the entry must not fill during the blackout
+            self.tracker.update_all_signals({"bid": 3499.80, "ask": 3500.00})
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "EXPIRED")
+        ev = self.db.query(SignalEvent).filter(SignalEvent.signal_id == sig.signal_id,
+                                               SignalEvent.event_type == "EXPIRED_NEWS_BLACKOUT").first()
+        self.assertIsNotNone(ev)
 
     async def test_unfilled_limit_expires_after_lifetime(self):
         from datetime import timedelta

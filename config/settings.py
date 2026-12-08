@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     RISK_PER_TRADE_PERCENT: Decimal = Field(default=Decimal("1.0"))
     ACCOUNT_EQUITY_FALLBACK: Decimal = Field(default=Decimal("1000.0"))
     MARKET_PULSE_ENABLED: bool = Field(default=True)
+    # Comma separated strategy names, or "all" (see engine/strategies/registry.py)
+    ENABLED_STRATEGIES: str = Field(default="OrderBlockFVG")
+    # High-impact USD news blackout (ForexFactory weekly calendar, NFP rule fallback)
+    NEWS_FILTER_ENABLED: bool = Field(default=True)
+    NEWS_BLACKOUT_BEFORE_MIN: int = Field(default=30)
+    NEWS_BLACKOUT_AFTER_MIN: int = Field(default=30)
     
     # Telegram Notifications
     TELEGRAM_BOT_TOKEN: str = Field(default="")

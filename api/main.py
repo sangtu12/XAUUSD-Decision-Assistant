@@ -13,6 +13,7 @@ from database.models import Signal, SignalSnapshot, SignalEvent, SignalEvaluatio
 from engine.monitoring_loop import MonitoringEngine
 from engine.backtest_engine import HistoricalBacktestEngine
 from engine.backtest_data import load_mt5_history, utc_converter
+from engine.strategies.registry import build_strategies, parse_names
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("api")
@@ -176,6 +177,31 @@ def get_signal_history(limit: int = 50, db: Session = Depends(get_db)):
         })
     return res
 
+@app.get("/api/strategies")
+def list_strategies():
+    """All known strategies and whether the live loop runs them (ENABLED_STRATEGIES)."""
+    from engine.strategies.registry import STRATEGY_FACTORIES, STRATEGY_INFO
+    enabled = {s.name for s in monitoring_engine.strategies}
+    return [{"name": n, "label": STRATEGY_INFO[n][0], "description": STRATEGY_INFO[n][1], "enabled": n in enabled}
+            for n in STRATEGY_FACTORIES]
+
+@app.get("/api/news/upcoming")
+def upcoming_news(hours: int = 72):
+    """High-impact USD events from now (incl. ones still inside the post-event
+    blackout) to `hours` ahead, plus whether trading is blocked right now."""
+    from collector.news_filter import NewsFilter
+    NewsFilter.refresh()
+    blocked, reason = NewsFilter.is_news_blackout()
+    return {
+        "blackout_active": blocked,
+        "reason": reason,
+        "window_minutes": {"before": settings.NEWS_BLACKOUT_BEFORE_MIN, "after": settings.NEWS_BLACKOUT_AFTER_MIN},
+        "feed_ok": NewsFilter.week_covered(),
+        "last_feed_sync_utc": NewsFilter._last_success_utc.isoformat() if NewsFilter._last_success_utc else None,
+        "events": [{"time_utc": t.strftime("%Y-%m-%dT%H:%M:00Z"), "title": title}
+                   for t, title in NewsFilter.upcoming(hours=max(1, min(hours, 168)))],
+    }
+
 @app.get("/api/backtest/run")
 def run_backtest_endpoint(
     days: int = 7,
@@ -184,11 +210,13 @@ def run_backtest_endpoint(
     news_gate: bool = True,
     slippage_usd: float = 0.10,
     initial_balance_usd: float = 10000.0,
+    strategies: Optional[str] = None,
 ):
     """Realistic historical backtest over MT5 history (see engine/backtest_engine.py).
 
     `days` of M5 decisions are simulated after a warm-up period. `bars_count` is the
     legacy parameter (M5 bars) and is converted to days when given.
+    `strategies` is "all" or comma separated names; default = the live ENABLED_STRATEGIES.
     """
     if bars_count:
         days = max(1, -(-bars_count // 288))
@@ -205,7 +233,8 @@ def run_backtest_endpoint(
     if "M5" not in timeframe_dfs or meta["start_time"] is None:
         raise HTTPException(status_code=400, detail="Insufficient M5 historical data retrieved.")
 
-    result = HistoricalBacktestEngine().run_backtest(
+    names = parse_names(strategies) if strategies else None
+    result = HistoricalBacktestEngine(build_strategies(names)).run_backtest(
         timeframe_dfs=timeframe_dfs,
         initial_balance_usd=initial_balance_usd,
         risk_per_trade_pct=float(settings.RISK_PER_TRADE_PERCENT),

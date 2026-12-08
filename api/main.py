@@ -1,7 +1,7 @@
 import logging
 import asyncio
 from typing import List, Dict, Any, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -107,7 +107,7 @@ def get_candles(timeframe: str = "M5", count: int = 100, db: Session = Depends(g
     
     return [
         {
-            "time": int(b.timestamp_utc.timestamp()),
+            "time": int(b.timestamp_utc.replace(tzinfo=timezone.utc).timestamp()),
             "open": float(b.open),
             "high": float(b.high),
             "low": float(b.low),
@@ -176,6 +176,16 @@ def get_signal_history(limit: int = 50, db: Session = Depends(get_db)):
             "evaluation": eval_data
         })
     return res
+
+@app.get("/api/journal")
+def get_journal(limit: int = 100, strategy: Optional[str] = None, forward_only: bool = False,
+                db: Session = Depends(get_db)):
+    """Trade journal: reasoning, lifecycle, MFE/MAE per signal plus a summary."""
+    from services.forward_tracker import forward_start
+    from services.journal import build_journal
+    since = forward_start() if forward_only else None
+    return build_journal(db, limit=max(1, min(limit, 500)), strategy=strategy or None, since=since)
+
 
 @app.get("/api/forward/stats")
 def forward_stats(db: Session = Depends(get_db)):

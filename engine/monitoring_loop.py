@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 import pandas as pd
 
@@ -9,6 +9,7 @@ from database.connection import SessionLocal
 from database.models import Signal
 from collector.mt5_client import MT5Client
 from collector.data_quality import DataQualityService
+from collector import broker_time
 from collector.candle_builder import CandleNormalizer
 from engine.feature_engine import FeatureEngine
 from engine.regime_detector import RegimeDetector
@@ -39,6 +40,8 @@ class MonitoringEngine:
         self.notifier = TelegramNotifier()
         self.forward_monitor = ForwardMonitor(self.notifier)
         self.last_pulse_hour: Optional[int] = None
+        self.broker_model: Optional[str] = None
+        self._broker_model_checked: Optional[datetime] = None
         self.is_running = False
         self.latest_state: Dict[str, Any] = {}
 
@@ -81,6 +84,11 @@ class MonitoringEngine:
                     "tracked_events": []
                 }
 
+            # Strategies see the real UTC clock (as in the backtest); bars stay in
+            # broker time for them, exactly like the validated backtest frames.
+            market_info["time_utc"] = datetime.now(timezone.utc)
+            model = self._get_broker_model(gold_symbol)
+
             # 3. Fetch rates across M5, M15, H1, H4
             timeframe_dfs = {}
             for tf in settings.timeframes_list:
@@ -91,7 +99,10 @@ class MonitoringEngine:
                     logger.warning(f"Candles invalid on {tf}: {candle_err}")
                     continue
                 # Persist to database
-                CandleNormalizer.process_and_persist(db, gold_symbol, tf, df.tail(100).reset_index(drop=True))
+                # Persist with real UTC timestamps (MT5 gives broker server time)
+                persist = df.tail(100).reset_index(drop=True).copy()
+                persist["timestamp_utc"] = broker_time.to_utc(persist["timestamp_utc"], model)
+                CandleNormalizer.process_and_persist(db, gold_symbol, tf, persist)
                 # Compute features
                 df_with_features = FeatureEngine.compute_all_features(df)
                 timeframe_dfs[tf] = df_with_features
@@ -155,6 +166,7 @@ class MonitoringEngine:
                 "spread_usd": round(market_info.get("ask", 0) - market_info.get("bid", 0), 2),
                 "regime": regime.get("trend_regime"),
                 "volatility": regime.get("volatility_regime"),
+                "broker_time_model": model,
                 "published_signals": published_signals,
                 "tracked_events": tracked_events
             }
@@ -174,6 +186,20 @@ class MonitoringEngine:
             return res
         finally:
             db.close()
+
+    def _get_broker_model(self, symbol: str) -> str:
+        """Broker clock convention (e.g. NY+7), re-checked hourly. A stale tick
+        (market closed) keeps the last known model."""
+        now = datetime.now(timezone.utc)
+        if self.broker_model is None or self._broker_model_checked is None                 or (now - self._broker_model_checked).total_seconds() >= 3600:
+            offset = self.mt5.server_utc_offset_hours(symbol)
+            if offset is not None or self.broker_model is None:
+                model = broker_time.detect_model(offset, now)
+                if model != self.broker_model:
+                    logger.info(f"Broker time model: {model} (server offset {offset}h)")
+                self.broker_model = model
+            self._broker_model_checked = now
+        return self.broker_model
 
     def _reset_mt5(self):
         try:

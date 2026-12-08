@@ -92,7 +92,8 @@ class SignalPublisher:
             "setup": setup_data,
             "entry_plan": {k: float(v) if isinstance(v, (Decimal, float)) else v for k, v in entry_plan.items()},
             "regime": regime_snapshot,
-            "market": {k: float(v) if isinstance(v, (Decimal, float)) else v for k, v in market_data.items()},
+            "market": {k: float(v) if isinstance(v, (Decimal, float)) else (v.isoformat() if isinstance(v, datetime) else v)
+                       for k, v in market_data.items()},
             "features_summary": features_snapshot,
             "published_at_utc": datetime.utcnow().isoformat()
         }

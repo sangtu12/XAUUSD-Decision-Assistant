@@ -249,6 +249,10 @@
               <i data-lucide="history" class="w-3.5 h-3.5 shrink-0"></i>
               <span>History</span>
             </button>
+            <button id="tab-journal-btn" onclick="switchTab('journal')" class="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white transition flex items-center justify-center gap-1 sm:gap-1.5 text-xs whitespace-nowrap">
+              <i data-lucide="notebook-pen" class="w-3.5 h-3.5 shrink-0"></i>
+              <span>Jurnal</span>
+            </button>
             <button id="tab-backtest-btn" onclick="switchTab('backtest')" class="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white transition flex items-center justify-center gap-1 sm:gap-1.5 text-xs whitespace-nowrap">
               <i data-lucide="play-circle" class="w-3.5 h-3.5 shrink-0"></i>
               <span>Backtest</span>
@@ -276,6 +280,23 @@
           </div>
           <div id="historyList" class="flex flex-col gap-3">
             <div class="text-center py-8 text-slate-500 text-xs">Memuat riwayat evaluasi sinyal...</div>
+          </div>
+        </div>
+
+        <!-- Journal Tab Panel -->
+        <div id="panel-journal" class="hidden flex-1 flex flex-col gap-3 overflow-y-auto max-h-[460px]">
+          <div class="flex items-center justify-between gap-2 text-xs text-slate-400 pb-2 border-b border-slate-800">
+            <span class="text-[11px] sm:text-xs">Jurnal trade: alasan, alur, MFE/MAE</span>
+            <div class="flex items-center gap-2 shrink-0">
+              <label class="flex items-center gap-1 text-[11px]"><input id="journalForward" type="checkbox" onchange="loadJournal()" class="accent-amber-500"> Forward saja</label>
+              <button onclick="loadJournal()" class="text-amber-400 hover:text-amber-300 font-bold flex items-center gap-1 text-[11px]">
+                <i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh
+              </button>
+            </div>
+          </div>
+          <div id="journalSummary" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]"></div>
+          <div id="journalList" class="flex flex-col gap-2.5">
+            <div class="text-center py-8 text-slate-500 text-xs">Memuat jurnal...</div>
           </div>
         </div>
 
@@ -711,7 +732,7 @@
 
     // Tab Switching
     function switchTab(tab) {
-      ['active', 'history', 'backtest'].forEach(t => {
+      ['active', 'history', 'journal', 'backtest'].forEach(t => {
         const btn = document.getElementById(`tab-${t}-btn`);
         const panel = document.getElementById(`panel-${t}`);
         if (t === tab) {
@@ -724,6 +745,82 @@
       });
       if (tab === 'history') {
         loadSignalHistory();
+      }
+      if (tab === 'journal') {
+        loadJournal();
+      }
+    }
+
+    // Trade journal
+    const jFmtR = v => v === null || v === undefined ? '-' : (v > 0 ? '+' : '') + Number(v).toFixed(2) + 'R';
+    const jRCls = v => v === null || v === undefined ? 'text-slate-400' : v > 0 ? 'text-emerald-400' : v < 0 ? 'text-rose-400' : 'text-slate-300';
+    const jFmtUtc = iso => iso ? new Date(iso.endsWith('Z') ? iso : iso + 'Z').toLocaleString('id-ID', {day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'}) : '-';
+    const jFmtDur = m => m === null || m === undefined ? '-' : (m >= 60 ? Math.floor(m / 60) + 'j ' + (m % 60) + 'm' : m + 'm');
+
+    async function loadJournal() {
+      const list = document.getElementById('journalList');
+      const sumEl = document.getElementById('journalSummary');
+      try {
+        const fwd = document.getElementById('journalForward').checked;
+        const res = await fetch('/api/journal?limit=100' + (fwd ? '&forward_only=true' : ''));
+        const j = await res.json();
+        const s = j.summary || {};
+        const tile = (label, val, cls = 'text-slate-100') =>
+          `<div class="p-2 rounded-lg bg-slate-900/80 border border-slate-800"><div class="text-slate-500 text-[10px]">${label}</div><div class="font-bold font-mono ${cls}">${val}</div></div>`;
+        sumEl.innerHTML =
+          tile('Sinyal / closed', `${s.signals ?? 0} / ${s.closed ?? 0}`) +
+          tile('Win rate', s.win_rate === null || s.win_rate === undefined ? '-' : s.win_rate + '%') +
+          tile('Net', jFmtR(s.net_r), jRCls(s.net_r)) +
+          tile('Durasi rata2', jFmtDur(s.avg_duration_min)) +
+          tile('MAE rata2 (menang)', jFmtR(s.avg_mae_winners), 'text-rose-300') +
+          tile('MFE rata2 (kalah)', jFmtR(s.avg_mfe_losers), 'text-emerald-300') +
+          tile('Kalah setelah +1R', s.losers_after_1r ?? 0, (s.losers_after_1r || 0) > 0 ? 'text-amber-400' : 'text-slate-100') +
+          tile('Missed / open', `${s.missed ?? 0} / ${s.open ?? 0}`);
+        const entries = j.entries || [];
+        if (!entries.length) {
+          list.innerHTML = `<div class="text-center py-8 text-slate-500 text-xs">Belum ada sinyal di jurnal.</div>`;
+          return;
+        }
+        list.innerHTML = entries.map(e => {
+          const sideCls = e.side === 'BUY' ? 'text-emerald-400' : 'text-rose-400';
+          const meta = Object.entries(e.meta || {}).filter(([k, v]) => v !== null && typeof v !== 'object')
+            .map(([k, v]) => `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">${escapeHtml(k)}: ${escapeHtml(String(v))}</span>`).join(' ');
+          const events = (e.events || []).map(ev =>
+            `<div class="flex justify-between gap-2"><span>${escapeHtml(ev.type)}</span><span class="font-mono text-slate-500">${jFmtUtc(ev.time)}${ev.price ? ' @ ' + ev.price.toFixed(2) : ''}</span></div>`).join('');
+          const tps = [e.take_profit, e.take_profit_2, e.take_profit_3].filter(x => x !== null && x !== undefined).map(x => x.toFixed(2)).join(' / ');
+          return `
+            <details class="rounded-xl bg-slate-800/60 border border-slate-700/60 text-xs">
+              <summary class="p-3 cursor-pointer list-none flex flex-col gap-1">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="font-bold ${sideCls}">${escapeHtml(e.side)}</span>
+                    <span class="text-slate-300 truncate">${escapeHtml(e.strategy)} · ${escapeHtml(e.entry_type)}</span>
+                  </div>
+                  <span class="font-bold font-mono ${jRCls(e.r_multiple)}">${e.r_multiple !== null ? jFmtR(e.r_multiple) : escapeHtml(e.status)}</span>
+                </div>
+                <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
+                  <span>${jFmtUtc(e.published_at)}</span>
+                  <span>${escapeHtml(e.session || '-')}</span>
+                  <span>MFE <b class="text-emerald-300">${jFmtR(e.mfe_r)}</b></span>
+                  <span>MAE <b class="text-rose-300">${jFmtR(e.mae_r)}</b></span>
+                  <span>Durasi ${jFmtDur(e.duration_min)}</span>
+                </div>
+              </summary>
+              <div class="px-3 pb-3 flex flex-col gap-2 border-t border-slate-700/60 pt-2">
+                <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 font-mono text-[11px] text-slate-300">
+                  <span>Entry ${e.entry_price.toFixed(2)}</span><span>SL awal ${e.initial_stop.toFixed(2)}</span>
+                  <span>TP ${tps || '-'}</span><span>Risiko $${e.risk_usd}</span>
+                  <span>Regime ${escapeHtml(e.regime || '-')}</span><span>Volatilitas ${escapeHtml(e.volatility || '-')}</span>
+                </div>
+                ${e.rationale ? `<div class="text-slate-300 leading-relaxed">${escapeHtml(e.rationale)}</div>` : ''}
+                ${meta ? `<div class="flex flex-wrap gap-1 text-[10px]">${meta}</div>` : ''}
+                ${e.notes ? `<div class="text-slate-400 italic">${escapeHtml(e.notes)}</div>` : ''}
+                ${events ? `<div class="flex flex-col gap-0.5 text-[11px] text-slate-300 bg-slate-900/60 rounded-lg p-2">${events}</div>` : ''}
+              </div>
+            </details>`;
+        }).join('');
+      } catch (err) {
+        list.innerHTML = `<div class="text-center py-8 text-rose-400 text-xs">Gagal memuat jurnal: ${escapeHtml(String(err))}</div>`;
       }
     }
 

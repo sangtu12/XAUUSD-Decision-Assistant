@@ -7,8 +7,25 @@ from decimal import Decimal
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from database.connection import SessionLocal
-from database.models import Signal, StrategySetup, SignalEvent, SignalEvaluation
+from sqlalchemy import create_engine
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_on_sqlite(t, c, **kw):  # Postgres models on in-memory SQLite
+    return "JSON"
+
+
+from database.models import Base, Signal, StrategySetup, SignalEvent, SignalEvaluation
+
+# Never touch the real database: these tests publish and close signals, which
+# would otherwise appear in the journal and the forward-test statistics.
+_engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+Base.metadata.create_all(_engine)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
 from services.signal_publisher import SignalPublisher
 from services.signal_tracker import SignalTracker
 

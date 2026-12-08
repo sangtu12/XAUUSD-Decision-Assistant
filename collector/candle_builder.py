@@ -9,6 +9,14 @@ from database.models import MarketBar
 
 logger = logging.getLogger(__name__)
 
+def _naive_utc(ts) -> datetime:
+    """market_bars.timestamp_utc is a naive column holding UTC."""
+    ts = pd.Timestamp(ts)
+    if ts.tzinfo is not None:
+        ts = ts.tz_convert("UTC").tz_localize(None)
+    return ts.to_pydatetime()
+
+
 class CandleNormalizer:
     @staticmethod
     def process_and_persist(db: Session, symbol: str, timeframe: str, df: pd.DataFrame) -> int:
@@ -26,7 +34,7 @@ class CandleNormalizer:
             records.append({
                 "symbol": symbol,
                 "timeframe": timeframe.upper(),
-                "timestamp_utc": row["timestamp_utc"].to_pydatetime(),
+                "timestamp_utc": _naive_utc(row["timestamp_utc"]),
                 "open": Decimal(str(row["open"])),
                 "high": Decimal(str(row["high"])),
                 "low": Decimal(str(row["low"])),

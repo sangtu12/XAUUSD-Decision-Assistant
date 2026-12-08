@@ -221,6 +221,18 @@
             <div id="statSlHits" class="text-lg sm:text-xl font-extrabold text-rose-400 mt-1">0</div>
           </div>
         </div>
+
+        <!-- Forward test vs backtest -->
+        <div class="mt-4 pt-3 border-t border-slate-800">
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+              <i data-lucide="activity" class="w-3.5 h-3.5 text-amber-400"></i> Forward Test vs Backtest
+            </div>
+            <button onclick="sendForwardSummary()" class="text-[10px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700">Kirim ke Telegram</button>
+          </div>
+          <div id="forwardSince" class="text-[10px] text-slate-500 mb-2"></div>
+          <div id="forwardList" class="flex flex-col gap-2 text-[11px]"></div>
+        </div>
       </div>
 
       <!-- Signals Feed & Audit Card -->
@@ -239,7 +251,7 @@
             </button>
             <button id="tab-backtest-btn" onclick="switchTab('backtest')" class="flex-1 sm:flex-initial px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white transition flex items-center justify-center gap-1 sm:gap-1.5 text-xs whitespace-nowrap">
               <i data-lucide="play-circle" class="w-3.5 h-3.5 shrink-0"></i>
-              <span>Backtest 1:5+</span>
+              <span>Backtest</span>
             </button>
           </div>
         </div>
@@ -911,9 +923,56 @@
       } catch (e) { console.error('Error loading news:', e); }
     }
 
+    const FWD_STYLE = {
+      COLLECTING: ['text-sky-300 bg-sky-400/10', 'Mengumpulkan data'],
+      ON_TRACK: ['text-emerald-400 bg-emerald-400/10', 'Sesuai backtest'],
+      WATCH: ['text-amber-400 bg-amber-400/10', 'Waspada'],
+      STOP: ['text-rose-400 bg-rose-400/10', 'Hentikan'],
+    };
+    const fmtR = v => (v === null || v === undefined) ? '-' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}R`;
+    const fmtPf = m => (m.profit_factor === null || m.profit_factor === undefined) ? (m.wins ? '∞' : '-') : Number(m.profit_factor).toFixed(2);
+
+    async function loadForward() {
+      try {
+        const data = await (await fetch('/api/forward/stats')).json();
+        document.getElementById('forwardSince').textContent =
+          `Sejak ${data.since_utc.slice(0, 10)} (${data.days} hari) · total ${data.total.trades} trade, ${fmtR(data.total.net_r)}`;
+        const rows = data.strategies.filter(s => s.enabled || s.published);
+        document.getElementById('forwardList').innerHTML = rows.length ? rows.map(s => {
+          const [cls, label] = FWD_STYLE[s.status] || FWD_STYLE.COLLECTING;
+          const m = s.live, b = s.backtest || {};
+          const cell = (name, live, bt) => `<div class="p-1.5 rounded-lg bg-slate-900/60"><div class="text-slate-500 text-[9px]">${name}</div><div class="font-bold text-slate-100">${live}</div><div class="text-slate-500 text-[9px]">BT ${bt}</div></div>`;
+          return `
+            <div class="p-2.5 rounded-xl bg-slate-800/50 border border-slate-700/50">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="font-bold text-white">${escapeHtml(s.strategy)}</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded ${cls}">${label}</span>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5 text-center">
+                ${cell('Trade', m.trades, b.trades ?? '-')}
+                ${cell('Win Rate', m.win_rate_pct + '%', (b.win_rate_pct ?? '-') + '%')}
+                ${cell('PF', fmtPf(m), b.profit_factor ?? '-')}
+                ${cell('Net R', fmtR(m.net_r), 'harapan ' + fmtR(s.expected_net_r))}
+              </div>
+              <div class="text-slate-400 text-[10px] mt-1.5">DD ${m.max_drawdown_r}R (BT ${b.max_drawdown_r ?? '-'}R) · loss beruntun ${m.loss_streak} · open ${s.open} · pending ${s.pending} · tidak terisi ${s.missed}</div>
+              ${s.reasons.length ? `<div class="text-[10px] mt-1 text-slate-300">${s.reasons.map(r => '• ' + escapeHtml(r)).join('<br>')}</div>` : ''}
+            </div>`;
+        }).join('') : '<div class="text-slate-500">Belum ada strategi aktif.</div>';
+      } catch (e) { console.error('Error loading forward stats:', e); }
+    }
+
+    async function sendForwardSummary() {
+      try {
+        const res = await (await fetch('/api/forward/summary', {method: 'POST'})).json();
+        alert(res.delivered ? 'Ringkasan terkirim ke Telegram.' : 'Gagal mengirim (cek token Telegram di .env).');
+      } catch (e) { alert('Gagal mengirim ringkasan.'); }
+    }
+
     loadStrategies();
     loadNews();
+    loadForward();
     setInterval(loadNews, 60000);
+    setInterval(loadForward, 30000);
 
     // Initial load & Polling every 5 seconds
     fetchMarketCycle().finally(() => {

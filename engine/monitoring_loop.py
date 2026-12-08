@@ -19,6 +19,7 @@ from engine.session_filter import MarketSessionFilter
 from services.signal_publisher import SignalPublisher
 from services.signal_tracker import SignalTracker
 from services.telegram_notifier import TelegramNotifier
+from services.forward_tracker import ForwardMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ class MonitoringEngine:
         self.strategies = build_strategies()
         logger.info(f"Enabled strategies: {', '.join(s.name for s in self.strategies)}")
         self.notifier = TelegramNotifier()
+        self.forward_monitor = ForwardMonitor(self.notifier)
         self.last_pulse_hour: Optional[int] = None
         self.is_running = False
         self.latest_state: Dict[str, Any] = {}
@@ -161,6 +163,13 @@ class MonitoringEngine:
             # Hourly Market Pulse if no active signals and no new signals
             if getattr(settings, "MARKET_PULSE_ENABLED", True):
                 self._check_and_send_pulse(db, market_info, regime, timeframe_dfs.get("M15"), published_signals)
+
+            # Forward test: status-change alerts + daily summary (throttled to 5 min)
+            try:
+                self.forward_monitor.check(db)
+            except Exception as e:
+                db.rollback()
+                logger.warning(f"Forward test check failed: {e}")
 
             return res
         finally:

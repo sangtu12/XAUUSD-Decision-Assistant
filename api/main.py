@@ -177,6 +177,20 @@ def get_signal_history(limit: int = 50, db: Session = Depends(get_db)):
         })
     return res
 
+@app.get("/api/forward/stats")
+def forward_stats(db: Session = Depends(get_db)):
+    """Live (forward test) results per strategy vs the 90-day backtest baseline."""
+    from services.forward_tracker import compute_forward_stats
+    return compute_forward_stats(db)
+
+@app.post("/api/forward/summary")
+def send_forward_summary(db: Session = Depends(get_db)):
+    """Send the forward test summary to Telegram now."""
+    from services.forward_tracker import compute_forward_stats, format_summary
+    text = format_summary(compute_forward_stats(db))
+    delivered = monitoring_engine.notifier.send_message_sync(text)
+    return {"delivered": delivered}
+
 @app.get("/api/strategies")
 def list_strategies():
     """All known strategies and whether the live loop runs them (ENABLED_STRATEGIES)."""

@@ -37,11 +37,15 @@ class Settings(BaseSettings):
     ACCOUNT_EQUITY_FALLBACK: Decimal = Field(default=Decimal("1000.0"))
     MARKET_PULSE_ENABLED: bool = Field(default=True)
     # Comma separated strategy names, or "all" (see engine/strategies/registry.py)
-    ENABLED_STRATEGIES: str = Field(default="OrderBlockFVG")
+    ENABLED_STRATEGIES: str = Field(default="Confluence")
     # High-impact USD news blackout (ForexFactory weekly calendar, NFP rule fallback)
     NEWS_FILTER_ENABLED: bool = Field(default=True)
     NEWS_BLACKOUT_BEFORE_MIN: int = Field(default=30)
     NEWS_BLACKOUT_AFTER_MIN: int = Field(default=30)
+    # Forward test: live results vs backtest (services/forward_tracker.py)
+    FORWARD_TEST_START: str = Field(default="2026-12-08T00:00:00")  # UTC; signals before this are ignored
+    FORWARD_DAILY_SUMMARY: bool = Field(default=True)
+    FORWARD_SUMMARY_HOUR_UTC: int = Field(default=22)  # after the New York close
     
     # Telegram Notifications
     TELEGRAM_BOT_TOKEN: str = Field(default="")

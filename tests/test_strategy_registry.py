@@ -9,9 +9,11 @@ from engine.strategies.registry import STRATEGY_FACTORIES, build_strategies, par
 
 
 class TestStrategyRegistry(unittest.TestCase):
-    def test_default_setting_runs_only_order_block(self):
-        with patch("engine.strategies.registry.settings.ENABLED_STRATEGIES", "OrderBlockFVG"):
-            self.assertEqual([s.name for s in build_strategies()], ["OrderBlockFVG"])
+    def test_default_setting_runs_only_confluence(self):
+        from config.settings import Settings
+        self.assertEqual(Settings.model_fields["ENABLED_STRATEGIES"].default, "Confluence")
+        with patch("engine.strategies.registry.settings.ENABLED_STRATEGIES", "Confluence"):
+            self.assertEqual([s.name for s in build_strategies()], ["Confluence"])
 
     def test_all_and_case_insensitive_names(self):
         self.assertEqual(parse_names("all"), list(STRATEGY_FACTORIES))
@@ -21,7 +23,7 @@ class TestStrategyRegistry(unittest.TestCase):
     def test_unknown_names_ignored_and_empty_falls_back(self):
         self.assertEqual(parse_names("Foo, TrendFollowing"), ["TrendFollowing"])
         with patch("engine.strategies.registry.settings.ENABLED_STRATEGIES", "Foo"):
-            self.assertEqual([s.name for s in build_strategies()], ["OrderBlockFVG"])
+            self.assertEqual([s.name for s in build_strategies()], ["Confluence"])
 
     def test_registry_names_match_strategy_names(self):
         for name, factory in STRATEGY_FACTORIES.items():

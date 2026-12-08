@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
@@ -10,6 +10,7 @@ from database.models import (
 )
 from services.telegram_notifier import TelegramNotifier
 from engine.session_filter import MarketSessionFilter
+from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,10 @@ class SignalPublisher:
             take_profit_3=take_profit_3,
             risk_reward=risk_reward,
             status="PUBLISHED" if entry_type == "MARKET" else "WAITING_FOR_ENTRY",
-            published_at=datetime.utcnow()
+            published_at=datetime.utcnow(),
+            # Pending limits are cancelled if not filled within the configured M5 bar lifetime
+            expires_at=None if entry_type == "MARKET" else datetime.utcnow() + timedelta(
+                minutes=5 * int(settings.DEFAULT_MAX_LIFETIME_BARS_M5))
         )
         self.db.add(signal)
         self.db.flush()

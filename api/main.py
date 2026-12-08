@@ -12,6 +12,7 @@ from database.connection import get_db, init_db
 from database.models import Signal, SignalSnapshot, SignalEvent, SignalEvaluation, MarketBar
 from engine.monitoring_loop import MonitoringEngine
 from engine.backtest_engine import HistoricalBacktestEngine
+from engine.backtest_data import load_mt5_history, utc_converter
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("api")
@@ -176,34 +177,46 @@ def get_signal_history(limit: int = 50, db: Session = Depends(get_db)):
     return res
 
 @app.get("/api/backtest/run")
-def run_backtest_endpoint(bars_count: int = 500):
-    """Run an automated historical backtest over recent MT5 market bars."""
+def run_backtest_endpoint(
+    days: int = 7,
+    bars_count: Optional[int] = None,
+    session_gate: bool = True,
+    news_gate: bool = True,
+    slippage_usd: float = 0.10,
+    initial_balance_usd: float = 10000.0,
+):
+    """Realistic historical backtest over MT5 history (see engine/backtest_engine.py).
+
+    `days` of M5 decisions are simulated after a warm-up period. `bars_count` is the
+    legacy parameter (M5 bars) and is converted to days when given.
+    """
+    if bars_count:
+        days = max(1, -(-bars_count // 288))
+    days = max(1, min(days, 365))
+
     mt5 = monitoring_engine.mt5
     if not mt5.initialized:
         mt5.connect()
-    
     sym = mt5.find_gold_symbol(settings.MT5_SYMBOL)
     if not sym:
         raise HTTPException(status_code=503, detail="MT5 gold symbol unavailable for backtest.")
 
-    timeframe_dfs = {}
-    for tf in ["M5", "M15", "H1", "H4"]:
-        count = bars_count if tf in ["M5", "M15"] else max(150, bars_count // 3)
-        df = mt5.fetch_rates(sym, tf, count=count)
-        if df is not None and len(df) > 0:
-            timeframe_dfs[tf] = df
-
-    if "M5" not in timeframe_dfs or len(timeframe_dfs["M5"]) < 60:
+    timeframe_dfs, meta = load_mt5_history(mt5, sym, days)
+    if "M5" not in timeframe_dfs or meta["start_time"] is None:
         raise HTTPException(status_code=400, detail="Insufficient M5 historical data retrieved.")
 
-    engine = HistoricalBacktestEngine()
-    result = engine.run_backtest(
+    result = HistoricalBacktestEngine().run_backtest(
         timeframe_dfs=timeframe_dfs,
-        initial_balance_usd=10000.0,
-        risk_per_trade_pct=1.0,
-        enable_breakeven=True,
-        enable_trailing_runner=True
+        initial_balance_usd=initial_balance_usd,
+        risk_per_trade_pct=float(settings.RISK_PER_TRADE_PERCENT),
+        slippage_usd=slippage_usd,
+        apply_session_gate=session_gate,
+        apply_news_gate=news_gate,
+        to_utc=utc_converter(meta["broker_time_model"]),
+        start_time=meta["start_time"],
     )
+    meta["start_time"] = str(meta["start_time"])
+    result["history"] = meta
     return result
 
 @app.get("/api/signals/{signal_id}")

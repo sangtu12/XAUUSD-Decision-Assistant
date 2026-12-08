@@ -49,7 +49,8 @@ class SignalTracker:
                 # Target reached before entry touched -> Incomplete setup / Missed Opportunity
                 target_reached = False
                 check_price = bid if sig.side == "BUY" else ask
-                if (sig.side == "BUY" and bid >= sig.take_profit) or (sig.side == "SELL" and ask <= sig.take_profit):
+                cancel_level = self._prefill_cancel_level(sig)
+                if (sig.side == "BUY" and bid >= cancel_level) or (sig.side == "SELL" and ask <= cancel_level):
                     target_reached = True
 
                 if target_reached:
@@ -57,6 +58,16 @@ class SignalTracker:
                     sig.closed_at = now
                     self._record_event(sig, "EXPIRED_TARGET_REACHED_BEFORE_ENTRY", check_price)
                     self._record_eval(sig, "INCOMPLETE_SETUP", "EXPIRED", "TP reached before limit entry was touched (Missed Opportunity).")
+                    updated_events.append({"signal_id": str(sig.signal_id), "status": "EXPIRED"})
+                    continue
+
+                # Pending limit not filled within its lifetime -> cancel
+                if sig.expires_at and now >= sig.expires_at:
+                    sig.status = "EXPIRED"
+                    sig.closed_at = now
+                    self._record_event(sig, "EXPIRED_LIFETIME_NO_FILL", check_price)
+                    self._record_eval(sig, "INCOMPLETE_SETUP", "EXPIRED", "Limit entry not touched within its lifetime; pending order cancelled.")
+                    self._notify("EXPIRED", sig, check_price, notes="Limit belum tersentuh dalam batas waktu. Batalkan pending order.")
                     updated_events.append({"signal_id": str(sig.signal_id), "status": "EXPIRED"})
                     continue
 
@@ -236,6 +247,19 @@ class SignalTracker:
         original_sl = first_rev.old_sl if first_rev else signal.stop_loss
         risk = abs(signal.entry_price - original_sl)
         return risk if risk > 0 else Decimal("1.0")
+
+    @staticmethod
+    def _prefill_cancel_level(signal: Signal) -> Decimal:
+        """Price at which an unfilled limit counts as played out. Strategies with a
+        near fixed target (OrderBlockFVG 1R) store a further liquidity level as
+        `cancel_before_fill_price` in the entry plan; others use the take profit."""
+        snap = getattr(signal, "snapshot", None)
+        data = getattr(snap, "snapshot_data", None) or {}
+        level = (data.get("entry_plan") or {}).get("cancel_before_fill_price")
+        try:
+            return Decimal(str(level)) if level is not None else signal.take_profit
+        except Exception:
+            return signal.take_profit
 
     def _has_event(self, signal: Signal, event_type: str) -> bool:
         return self.db.query(SignalEvent).filter(

@@ -206,6 +206,27 @@ class MT5Client:
         df = df.rename(columns={"time": "timestamp_utc", "real_volume": "real_vol"})
         return df
 
+    def max_history_bars(self) -> int:
+        """Bars per request the terminal allows: 'Max bars in chart' minus one."""
+        if not self.initialized or not self._mt5:
+            return 0
+        info = self._mt5.terminal_info()
+        return max(int(getattr(info, "maxbars", 0)) - 1, 0) if info else 0
+
+    def server_utc_offset_hours(self, symbol: str) -> Optional[float]:
+        """Broker clock offset from UTC, from the last tick time. None when the
+        tick is stale (market closed) and the offset cannot be trusted."""
+        if not self.initialized or not self._mt5:
+            return None
+        import time
+        tick = self._mt5.symbol_info_tick(symbol)
+        if tick is None:
+            return None
+        diff_h = (tick.time - time.time()) / 3600.0
+        if abs(diff_h) > 14:
+            return None
+        return round(diff_h * 2) / 2.0
+
     def disconnect(self):
         if self.initialized and self._mt5:
             self._mt5.shutdown()

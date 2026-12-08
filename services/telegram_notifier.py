@@ -6,10 +6,21 @@ from config.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# httpx logs every request URL at INFO, and Telegram Bot API URLs embed the bot
+# token (/bot<TOKEN>/sendMessage). Keep those loggers at WARNING so the token
+# never reaches logs or the console.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
 class TelegramNotifier:
     def __init__(self, token: Optional[str] = None, chat_id: Optional[str] = None):
         self.token = token or settings.TELEGRAM_BOT_TOKEN
         self.chat_id = chat_id or settings.TELEGRAM_CHAT_ID
+
+    def _redact(self, err: Exception) -> str:
+        """Error text with the bot token masked (curl timeouts echo the full URL)."""
+        msg = str(err)
+        return msg.replace(self.token, "<TOKEN>") if self.token else msg
 
     async def send_message(self, text: str) -> bool:
         if not self.token or not self.chat_id:
@@ -31,7 +42,7 @@ class TelegramNotifier:
                 else:
                     logger.error(f"Telegram API error {res.status_code}: {res.text}")
         except Exception as e:
-            logger.warning(f"HTTPX async error sending Telegram notification, using sync fallback: {e}")
+            logger.warning(f"HTTPX async error sending Telegram notification, using sync fallback: {self._redact(e)}")
 
         return self.send_message_sync(text)
 
@@ -53,7 +64,7 @@ class TelegramNotifier:
                     return True
                 logger.error(f"Telegram sync error {res.status_code}: {res.text}")
         except Exception as e:
-            logger.warning(f"HTTPX sync client failed: {e}")
+            logger.warning(f"HTTPX sync client failed: {self._redact(e)}")
 
         # Fallback to curl.exe
         try:
@@ -67,7 +78,7 @@ class TelegramNotifier:
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
             return '"ok":true' in res.stdout
         except Exception as ex:
-            logger.error(f"Telegram curl fallback failed: {ex}")
+            logger.error(f"Telegram curl fallback failed: {self._redact(ex)}")
             return False
 
     @staticmethod
@@ -81,7 +92,13 @@ class TelegramNotifier:
         strat = html.escape(str(signal_data.get("strategy_name", "Rule-Based")))
         rationale = html.escape(str(signal_data.get("rationale", "N/A")))
 
-        tp_text = f"🏁 <b>TP 1 (1:2.0)</b>: <code>{tp1}</code>"
+        try:
+            rr_label = f"1:{float(signal_data.get('risk_reward')):g}"
+        except (TypeError, ValueError):
+            rr_label = "1:2"
+        tp_text = f"🏁 <b>TP 1 ({rr_label})</b>: <code>{tp1}</code>"
+        if not tp2 and not tp3:
+            tp_text += " <i>(tutup penuh)</i>"
         if tp2:
             tp_text += f"\n🏁 <b>TP 2 (1:3.5)</b>: <code>{tp2}</code>"
         if tp3:

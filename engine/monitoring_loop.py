@@ -15,6 +15,7 @@ from engine.regime_detector import RegimeDetector
 from engine.strategies.trend_following import TrendFollowingStrategy
 from engine.strategies.liquidity_sweep import LiquiditySweepStrategy
 from engine.strategies.breakout_retest import BreakoutRetestStrategy
+from engine.strategies.order_block_fvg import OrderBlockFVGStrategy
 from engine.entry_planner import EntryPlanner
 from engine.risk_engine import RiskEngine
 from engine.session_filter import MarketSessionFilter
@@ -38,7 +39,8 @@ class MonitoringEngine:
         self.strategies = [
             TrendFollowingStrategy(),
             LiquiditySweepStrategy(),
-            BreakoutRetestStrategy()
+            BreakoutRetestStrategy(),
+            OrderBlockFVGStrategy()
         ]
         self.notifier = TelegramNotifier()
         self.last_pulse_hour: Optional[int] = None
@@ -56,10 +58,16 @@ class MonitoringEngine:
 
             gold_symbol = self.mt5.find_gold_symbol(settings.MT5_SYMBOL)
             if not gold_symbol:
-                return {"status": "ERROR", "reason": "GOLD_SYMBOL_NOT_FOUND"}
+                # The terminal IPC link can drop (terminal restart, another process
+                # calling shutdown). Force a fresh initialize on the next cycle.
+                self._reset_mt5()
+                return {"status": "ERROR", "reason": "GOLD_SYMBOL_NOT_FOUND_RECONNECTING"}
 
             # 2. Fetch live tick / market info
             market_info = self.mt5.get_symbol_info(gold_symbol)
+            if market_info is None:
+                self._reset_mt5()
+                return {"status": "ERROR", "reason": "SYMBOL_INFO_UNAVAILABLE_RECONNECTING"}
             is_valid_tick, tick_err = self.data_quality.validate_tick(market_info)
             if not is_valid_tick:
                 logger.warning(f"Tick invalid: {tick_err}")
@@ -81,13 +89,14 @@ class MonitoringEngine:
             # 3. Fetch rates across M5, M15, H1, H4
             timeframe_dfs = {}
             for tf in settings.timeframes_list:
-                df = self.mt5.fetch_rates(gold_symbol, tf, count=100)
+                # 300 bars so EMA200 and swing structure have enough history
+                df = self.mt5.fetch_rates(gold_symbol, tf, count=300)
                 is_valid_candles, candle_err = self.data_quality.validate_candles(df, tf)
                 if not is_valid_candles:
                     logger.warning(f"Candles invalid on {tf}: {candle_err}")
                     continue
                 # Persist to database
-                CandleNormalizer.process_and_persist(db, gold_symbol, tf, df)
+                CandleNormalizer.process_and_persist(db, gold_symbol, tf, df.tail(100).reset_index(drop=True))
                 # Compute features
                 df_with_features = FeatureEngine.compute_all_features(df)
                 timeframe_dfs[tf] = df_with_features
@@ -163,6 +172,14 @@ class MonitoringEngine:
             return res
         finally:
             db.close()
+
+    def _reset_mt5(self):
+        try:
+            self.mt5.disconnect()
+        except Exception as e:
+            logger.debug(f"MT5 disconnect during reset failed: {e}")
+        self.mt5.initialized = False
+        self.latest_state = {}
 
     def _check_and_send_pulse(
         self,
@@ -240,7 +257,8 @@ class MonitoringEngine:
         while self.is_running:
             try:
                 res = await self.run_single_iteration()
-                logger.info(f"Monitoring cycle: {res.get('status')} | Price: {res.get('price')} | Regime: {res.get('regime')}")
+                logger.info(f"Monitoring cycle: {res.get('status')} | Price: {res.get('price')} | Regime: {res.get('regime')}"
+                            + (f" | Reason: {res.get('reason')}" if res.get('reason') else ""))
             except Exception as e:
                 logger.error(f"Error in monitoring loop: {e}", exc_info=True)
             await asyncio.sleep(poll_interval_sec)

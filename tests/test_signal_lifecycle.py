@@ -103,6 +103,109 @@ class TestSignalLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(eval_record)
         self.assertEqual(eval_record.trade_outcome, "EXPIRED")
 
+    async def test_fixed_1r_limit_uses_cancel_level_before_fill(self):
+        """OB 1R plan: price above the 1R TP but below the liquidity cancel level
+        keeps the limit pending; it then fills and closes in full at 1R."""
+        sig = await self.publisher.publish_signal(
+            setup_data={
+                "strategy": "OrderBlockFVG",
+                "direction": "BUY",
+                "fingerprint": f"TEST_OB_1R_{datetime.utcnow().timestamp()}",
+                "rationale": "Test 1R target with separate cancel level",
+            },
+            entry_plan={
+                "selected_type": "BUY_LIMIT",
+                "entry_price": 3500.0,
+                "stop_loss": 3495.0,
+                "take_profit": 3505.0,
+                "risk_reward": 1.0,
+                "min_risk_reward": 1.0,
+                "cancel_before_fill_price": 3512.0,
+                "reference_price": 3508.0,
+            },
+            features_snapshot={},
+            regime_snapshot={"trend_regime": "BULLISH", "volatility_regime": "NORMAL"},
+            market_data={"bid": 3507.80, "ask": 3508.00, "spread": 20},
+        )
+        self.assertEqual(sig.status, "WAITING_FOR_ENTRY")
+
+        self.tracker.update_all_signals({"bid": 3508.50, "ask": 3508.70})  # above TP, below cancel
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "WAITING_FOR_ENTRY")
+
+        self.tracker.update_all_signals({"bid": 3499.80, "ask": 3500.00})  # fill
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "MONITORING")
+
+        self.tracker.update_all_signals({"bid": 3505.10, "ask": 3505.30})  # 1R
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "TP_HIT")
+        ev = self.db.query(SignalEvaluation).filter(SignalEvaluation.signal_id == sig.signal_id).first()
+        self.assertEqual(float(ev.r_multiple), 1.0)
+        self.assertFalse(sig.is_breakeven_set)
+
+    async def test_fixed_1r_limit_cancelled_at_cancel_level(self):
+        sig = await self.publisher.publish_signal(
+            setup_data={
+                "strategy": "OrderBlockFVG",
+                "direction": "SELL",
+                "fingerprint": f"TEST_OB_1R_CANCEL_{datetime.utcnow().timestamp()}",
+                "rationale": "Test cancel level",
+            },
+            entry_plan={
+                "selected_type": "SELL_LIMIT",
+                "entry_price": 3500.0,
+                "stop_loss": 3505.0,
+                "take_profit": 3495.0,
+                "risk_reward": 1.0,
+                "min_risk_reward": 1.0,
+                "cancel_before_fill_price": 3488.0,
+                "reference_price": 3493.0,
+            },
+            features_snapshot={},
+            regime_snapshot={"trend_regime": "BEARISH", "volatility_regime": "NORMAL"},
+            market_data={"bid": 3492.80, "ask": 3493.00, "spread": 20},
+        )
+        self.tracker.update_all_signals({"bid": 3487.50, "ask": 3487.70})
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "EXPIRED")
+
+    async def test_unfilled_limit_expires_after_lifetime(self):
+        from datetime import timedelta
+        sig = await self.publisher.publish_signal(
+            setup_data={
+                "strategy": "OrderBlockFVG",
+                "direction": "BUY",
+                "fingerprint": f"TEST_LIMIT_LIFETIME_{datetime.utcnow().timestamp()}",
+                "rationale": "Test pending limit lifetime"
+            },
+            entry_plan={
+                "selected_type": "BUY_LIMIT",
+                "entry_price": 3500.0,
+                "stop_loss": 3496.0,
+                "take_profit": 3512.0,
+                "risk_reward": 3.0,
+                "reference_price": 3505.0
+            },
+            features_snapshot={},
+            regime_snapshot={"trend_regime": "BULLISH", "volatility_regime": "NORMAL"},
+            market_data={"bid": 3504.80, "ask": 3505.00, "spread": 20}
+        )
+        self.assertIsNotNone(sig.expires_at)
+
+        # Still within lifetime and untouched -> keeps waiting
+        self.tracker.update_all_signals({"bid": 3504.0, "ask": 3504.3})
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "WAITING_FOR_ENTRY")
+
+        # Past lifetime -> expired
+        later = sig.expires_at + timedelta(seconds=1)
+        self.tracker.update_all_signals({"bid": 3504.0, "ask": 3504.3}, current_time=later)
+        self.db.refresh(sig)
+        self.assertEqual(sig.status, "EXPIRED")
+        eval_record = self.db.query(SignalEvaluation).filter(SignalEvaluation.signal_id == sig.signal_id).first()
+        self.assertEqual(eval_record.trade_outcome, "EXPIRED")
+
     async def test_auto_breakeven_protection(self):
         setup_data = {
             "strategy": "TrendFollowing",

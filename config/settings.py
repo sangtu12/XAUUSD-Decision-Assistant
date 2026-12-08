@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     FORWARD_TEST_START: str = Field(default="2026-12-08T00:00:00")  # UTC; signals before this are ignored
     FORWARD_DAILY_SUMMARY: bool = Field(default=True)
     FORWARD_SUMMARY_HOUR_UTC: int = Field(default=22)  # after the New York close
+    # Health / uptime monitoring (services/health_monitor.py)
+    HEALTH_ALERTS_ENABLED: bool = Field(default=True)
+    HEALTH_ALERT_MINUTES: int = Field(default=3)     # market minutes without a healthy cycle -> alert
+    HEALTH_STALE_BAR_MINUTES: int = Field(default=15)  # newest M5 bar older than this = stale feed
     
     # Telegram Notifications
     TELEGRAM_BOT_TOKEN: str = Field(default="")

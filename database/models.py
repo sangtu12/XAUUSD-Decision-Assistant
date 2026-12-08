@@ -218,6 +218,22 @@ class FundamentalEvent(Base):
     source = Column(String(64), default="BLS/FED", nullable=False)
 
 
+class UptimeSegment(Base):
+    """A stretch of time in which the monitoring loop completed healthy cycles.
+    Gaps between segments (during market hours) are downtime: no signals were
+    watched then."""
+    __tablename__ = "uptime_segments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    first_ok_at = Column(DateTime, nullable=False)  # UTC
+    last_ok_at = Column(DateTime, nullable=False)   # UTC
+    end_reason = Column(String(128), nullable=True)
+
+    __table_args__ = (
+        Index("idx_uptime_last_ok", "last_ok_at"),
+    )
+
+
 class NotificationLog(Base):
     __tablename__ = "notifications"
 

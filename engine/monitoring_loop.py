@@ -21,6 +21,7 @@ from services.signal_publisher import SignalPublisher
 from services.signal_tracker import SignalTracker
 from services.telegram_notifier import TelegramNotifier
 from services.forward_tracker import ForwardMonitor
+from services.health_monitor import HealthMonitor
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ class MonitoringEngine:
         logger.info(f"Enabled strategies: {', '.join(s.name for s in self.strategies)}")
         self.notifier = TelegramNotifier()
         self.forward_monitor = ForwardMonitor(self.notifier)
+        self.health = HealthMonitor(self.notifier)
         self.last_pulse_hour: Optional[int] = None
         self.broker_model: Optional[str] = None
         self._broker_model_checked: Optional[datetime] = None
@@ -110,6 +112,9 @@ class MonitoringEngine:
             if "M5" not in timeframe_dfs or "M15" not in timeframe_dfs:
                 return {"status": "WAIT_INSUFFICIENT_TIMEFRAMES"}
 
+            m5_last = timeframe_dfs["M5"]["timestamp_utc"].iloc[-1:]
+            last_bar_utc = broker_time.to_utc(m5_last, model).iloc[0].to_pydatetime()
+
             # 4. Regime Detection
             regime = RegimeDetector.classify(timeframe_dfs["M15"])
 
@@ -167,6 +172,7 @@ class MonitoringEngine:
                 "regime": regime.get("trend_regime"),
                 "volatility": regime.get("volatility_regime"),
                 "broker_time_model": model,
+                "last_bar_utc": last_bar_utc,
                 "published_signals": published_signals,
                 "tracked_events": tracked_events
             }
@@ -285,11 +291,23 @@ class MonitoringEngine:
         while self.is_running:
             try:
                 res = await self.run_single_iteration()
+                self._record_health(res)
                 logger.info(f"Monitoring cycle: {res.get('status')} | Price: {res.get('price')} | Regime: {res.get('regime')}"
                             + (f" | Reason: {res.get('reason')}" if res.get('reason') else ""))
             except Exception as e:
                 logger.error(f"Error in monitoring loop: {e}", exc_info=True)
+                self._record_health({"status": "ERROR", "reason": f"LOOP_EXCEPTION: {e}"[:200]})
             await asyncio.sleep(poll_interval_sec)
+
+    def _record_health(self, res: Dict[str, Any]):
+        db = SessionLocal()
+        try:
+            self.health.on_cycle(db, res)
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"Health record failed: {e}")
+        finally:
+            db.close()
 
     def stop(self):
         self.is_running = False

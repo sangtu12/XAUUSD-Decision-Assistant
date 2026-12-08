@@ -33,7 +33,7 @@ app.add_middleware(
 )
 
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 import os
 
 # Mount static files and root dashboard
@@ -84,13 +84,34 @@ async def on_startup():
 def on_shutdown():
     monitoring_engine.stop()
 
+LOOP_STALL_SEC = 120
+
+
 @app.get("/api/health")
 def health_check():
-    return {
-        "status": "healthy",
+    """Liveness for the watchdog: 503 when the monitoring loop has not finished
+    a cycle for LOOP_STALL_SEC (hung or crashed loop)."""
+    h = monitoring_engine.health.status()
+    stalled = h["loop_age_sec"] > LOOP_STALL_SEC
+    body = {
+        "status": "stalled" if stalled else "healthy",
         "timestamp": datetime.utcnow().isoformat(),
-        "mt5_initialized": monitoring_engine.mt5.initialized
+        "mt5_initialized": monitoring_engine.mt5.initialized,
+        "monitoring": h,
     }
+    if stalled:
+        return JSONResponse(status_code=503, content=body)
+    return body
+
+
+@app.get("/api/system/uptime")
+def get_uptime(db: Session = Depends(get_db)):
+    """Monitoring uptime during market hours since the forward test start."""
+    from services.forward_tracker import forward_start
+    from services.health_monitor import uptime_report
+    rep = uptime_report(db, forward_start())
+    rep["current"] = monitoring_engine.health.status()
+    return rep
 
 @app.get("/api/market/overview")
 async def get_market_overview():

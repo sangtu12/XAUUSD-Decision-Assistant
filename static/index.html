@@ -231,6 +231,7 @@
             <button onclick="sendForwardSummary()" class="text-[10px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700">Kirim ke Telegram</button>
           </div>
           <div id="forwardSince" class="text-[10px] text-slate-500 mb-2"></div>
+          <div id="uptimeBox" class="text-[10px] text-slate-400 mb-2"></div>
           <div id="forwardList" class="flex flex-col gap-2 text-[11px]"></div>
         </div>
       </div>
@@ -1029,7 +1030,27 @@
     const fmtR = v => (v === null || v === undefined) ? '-' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}R`;
     const fmtPf = m => (m.profit_factor === null || m.profit_factor === undefined) ? (m.wins ? '∞' : '-') : Number(m.profit_factor).toFixed(2);
 
+    async function loadUptime() {
+      const box = document.getElementById('uptimeBox');
+      try {
+        const u = await (await fetch('/api/system/uptime')).json();
+        const c = u.current || {};
+        const dot = !c.market_open ? '<span class="text-slate-500">● pasar tutup</span>'
+          : c.healthy ? '<span class="text-emerald-400">● monitoring sehat</span>'
+          : `<span class="text-rose-400">● gangguan: ${escapeHtml(c.last_reason || c.last_status || '-')}</span>`;
+        const pct = u.uptime_pct === null || u.uptime_pct === undefined ? '-' : u.uptime_pct + '%';
+        const wib = iso => iso ? new Date(iso).toLocaleString('id-ID', {day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'}) : 'sekarang';
+        const gaps = (u.gaps || []).slice(0, 5).map(g =>
+          `<div class="flex justify-between gap-2"><span>${wib(g.from_utc)} → ${g.ongoing ? 'sekarang' : wib(g.to_utc)}</span><span class="font-mono text-rose-300">${g.market_minutes} mnt</span></div>`).join('');
+        box.innerHTML = `<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5">${dot}<span>Uptime jam pasar: <b class="text-slate-200">${pct}</b></span><span>Downtime: <b class="text-slate-200">${u.downtime_minutes ?? 0} mnt</b></span></div>`
+          + (gaps ? `<div class="mt-1 flex flex-col gap-0.5 bg-slate-900/60 rounded-lg p-1.5">${gaps}</div>` : '');
+      } catch (e) {
+        box.innerHTML = '<span class="text-rose-400">● server tidak merespons</span>';
+      }
+    }
+
     async function loadForward() {
+      loadUptime();
       try {
         const data = await (await fetch('/api/forward/stats')).json();
         document.getElementById('forwardSince').textContent =

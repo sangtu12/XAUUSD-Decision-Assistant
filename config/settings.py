@@ -35,7 +35,10 @@ class Settings(BaseSettings):
     SESSION_FILTER_ENABLED: bool = Field(default=True)
     RISK_PER_TRADE_PERCENT: Decimal = Field(default=Decimal("1.0"))
     ACCOUNT_EQUITY_FALLBACK: Decimal = Field(default=Decimal("1000.0"))
-    MARKET_PULSE_ENABLED: bool = Field(default=True)
+    MARKET_PULSE_ENABLED: bool = Field(default=False)  # hourly pulse, replaced by level alerts
+    # Informational alerts: touch of 4h low/high or double bottom/top + reversal candle (services/level_alert.py)
+    LEVEL_ALERTS_ENABLED: bool = Field(default=True)
+    LEVEL_ALERT_COOLDOWN_MIN: int = Field(default=60)
     # Comma separated strategy names, or "all" (see engine/strategies/registry.py)
     ENABLED_STRATEGIES: str = Field(default="Confluence")
     # High-impact USD news blackout (ForexFactory weekly calendar, NFP rule fallback)

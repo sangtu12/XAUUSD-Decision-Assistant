@@ -22,6 +22,7 @@ from services.signal_tracker import SignalTracker
 from services.telegram_notifier import TelegramNotifier
 from services.forward_tracker import ForwardMonitor
 from services.health_monitor import HealthMonitor
+from services.level_alert import LevelAlerter
 from services.reconciliation import ReconciliationScheduler, format_reconciliation, run_reconciliation
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,7 @@ class MonitoringEngine:
         self.health = HealthMonitor(self.notifier)
         self.reconciler = ReconciliationScheduler(self.notifier)
         self.last_pulse_hour: Optional[int] = None
+        self.level_alerter = LevelAlerter(self.notifier, cooldown_min=int(settings.LEVEL_ALERT_COOLDOWN_MIN))
         self.broker_model: Optional[str] = None
         self._broker_model_checked: Optional[datetime] = None
         self.is_running = False
@@ -127,6 +129,7 @@ class MonitoringEngine:
             # 6. Evaluate Strategies
             publisher = SignalPublisher(db)
             published_signals = []
+            published_directions = set()
 
             for strat in self.strategies:
                 setups = strat.evaluate(timeframe_dfs, regime, market_info)
@@ -162,6 +165,7 @@ class MonitoringEngine:
                     )
                     if sig:
                         published_signals.append(str(sig.signal_id))
+                        published_directions.add(setup.get("direction"))
 
             res = {
                 "status": "SUCCESS",
@@ -180,8 +184,15 @@ class MonitoringEngine:
             }
             self.latest_state = res
 
-            # Hourly Market Pulse if no active signals and no new signals
-            if getattr(settings, "MARKET_PULSE_ENABLED", True):
+            # Informational level alerts (touch / double bottom + reversal candle)
+            if settings.LEVEL_ALERTS_ENABLED:
+                try:
+                    self.level_alerter.on_cycle(timeframe_dfs["M5"], published_directions)
+                except Exception as e:
+                    logger.warning(f"Level alert check failed: {e}")
+
+            # Legacy hourly Market Pulse (off by default, replaced by level alerts)
+            if settings.MARKET_PULSE_ENABLED:
                 self._check_and_send_pulse(db, market_info, regime, timeframe_dfs.get("M15"), published_signals)
 
             # Forward test: status-change alerts + daily summary (throttled to 5 min)

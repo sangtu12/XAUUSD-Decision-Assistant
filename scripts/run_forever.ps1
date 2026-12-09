@@ -21,6 +21,13 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
+# A console close / Ctrl+C must not end the watchdog
+try { [Console]::TreatControlCAsInput = $true } catch { }
+trap {
+    try { Add-Content -Path (Join-Path (Split-Path -Parent $PSScriptRoot) "logs\watchdog.log") `
+        -Value ("{0}  ERROR: {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $_) -Encoding UTF8 } catch { }
+    continue
+}
 $Root = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
 $LogDir = Join-Path $Root "logs"
@@ -52,12 +59,25 @@ function Start-Postgres {
     $pgCtl = Join-Path $env:LOCALAPPDATA "pgsql\bin\pg_ctl.exe"
     $pgData = Join-Path $env:LOCALAPPDATA "pgsql\data"
     if (-not (Test-Path $pgCtl)) { Write-Log "pg_ctl not found; assuming PostgreSQL runs as a service."; return }
-    & $pgCtl status -D $pgData *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "Starting PostgreSQL..."
-        & $pgCtl start -D $pgData -l (Join-Path $env:LOCALAPPDATA "pgsql\pg.log") -w *> $null
-        Write-Log ("PostgreSQL start exit code {0}" -f $LASTEXITCODE)
+    $st = Start-Process -FilePath $pgCtl -ArgumentList @("status", "-D", "`"$pgData`"") `
+        -WindowStyle Hidden -PassThru -Wait
+    if ($st.ExitCode -eq 0) { return }
+    Write-Log "Starting PostgreSQL..."
+    # Own process + hidden console: postgres must not inherit this script's
+    # console or output handles (that hung the script and tied postgres'
+    # lifetime to the watchdog's console).
+    $pgLog = Join-Path $env:LOCALAPPDATA "pgsql\pg.log"
+    $p = Start-Process -FilePath $pgCtl `
+        -ArgumentList @("start", "-D", "`"$pgData`"", "-l", "`"$pgLog`"") -WindowStyle Hidden -PassThru
+    $null = $p.Handle
+    if (-not $p.WaitForExit(90000)) { Write-Log "pg_ctl start still running after 90 s" }
+    for ($k = 0; $k -lt 30; $k++) {
+        $st = Start-Process -FilePath $pgCtl -ArgumentList @("status", "-D", "`"$pgData`"") `
+            -WindowStyle Hidden -PassThru -Wait
+        if ($st.ExitCode -eq 0) { Write-Log "PostgreSQL is running."; return }
+        Start-Sleep -Seconds 2
     }
+    Write-Log "PostgreSQL did not come up; see $pgLog"
 }
 
 function Start-MT5 {

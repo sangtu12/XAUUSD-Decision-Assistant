@@ -22,6 +22,7 @@ from services.signal_tracker import SignalTracker
 from services.telegram_notifier import TelegramNotifier
 from services.forward_tracker import ForwardMonitor
 from services.health_monitor import HealthMonitor
+from services.reconciliation import ReconciliationScheduler, format_reconciliation, run_reconciliation
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,7 @@ class MonitoringEngine:
         self.notifier = TelegramNotifier()
         self.forward_monitor = ForwardMonitor(self.notifier)
         self.health = HealthMonitor(self.notifier)
+        self.reconciler = ReconciliationScheduler(self.notifier)
         self.last_pulse_hour: Optional[int] = None
         self.broker_model: Optional[str] = None
         self._broker_model_checked: Optional[datetime] = None
@@ -292,12 +294,51 @@ class MonitoringEngine:
             try:
                 res = await self.run_single_iteration()
                 self._record_health(res)
+                await self._weekly_reconciliation()
                 logger.info(f"Monitoring cycle: {res.get('status')} | Price: {res.get('price')} | Regime: {res.get('regime')}"
                             + (f" | Reason: {res.get('reason')}" if res.get('reason') else ""))
             except Exception as e:
                 logger.error(f"Error in monitoring loop: {e}", exc_info=True)
                 self._record_health({"status": "ERROR", "reason": f"LOOP_EXCEPTION: {e}"[:200]})
             await asyncio.sleep(poll_interval_sec)
+
+    async def _weekly_reconciliation(self):
+        """Saturday live-vs-backtest check (market closed, so the loop can pause)."""
+        db = SessionLocal()
+        try:
+            week = self.reconciler.due(db)
+        except Exception as e:
+            logger.warning(f"Reconciliation schedule check failed: {e}")
+            week = None
+        finally:
+            db.close()
+        if not week:
+            return
+        self.health.busy = f"RECONCILIATION {week}"
+        try:
+            rep, err = await asyncio.to_thread(self._run_reconciliation_sync)
+            db = SessionLocal()
+            try:
+                self.reconciler.record(db, week, rep, err)
+            finally:
+                db.close()
+            if rep is not None:
+                self.notifier.send_message_sync(format_reconciliation(rep))
+                logger.info(f"Weekly reconciliation {week}: {rep['summary']}")
+            else:
+                logger.warning(f"Weekly reconciliation {week} failed: {err}")
+        finally:
+            self.health.busy = None
+
+    def _run_reconciliation_sync(self):
+        db = SessionLocal()
+        try:
+            return run_reconciliation(db, self.mt5, days=7), None
+        except Exception as e:
+            db.rollback()
+            return None, str(e)[:300]
+        finally:
+            db.close()
 
     def _record_health(self, res: Dict[str, Any]):
         db = SessionLocal()

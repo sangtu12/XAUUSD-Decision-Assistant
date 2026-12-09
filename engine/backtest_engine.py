@@ -241,6 +241,7 @@ class HistoricalBacktestEngine:
                 gates["PUBLISHED"] += 1
                 orders.append({
                     "strategy": setup.get("strategy"),
+                    "fingerprint": fp,
                     "direction": setup.get("direction"),
                     "entry_type": plan["selected_type"],
                     "entry": float(plan["entry_price"]),

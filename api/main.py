@@ -104,6 +104,23 @@ def health_check():
     return body
 
 
+@app.get("/api/reconcile")
+def get_reconciliation(days: int = 7, notify: bool = False, db: Session = Depends(get_db)):
+    """Replay the last `days` (max 14) through the backtest and match its orders
+    with the signals live actually published."""
+    from services.reconciliation import format_reconciliation, run_reconciliation
+    mt5 = monitoring_engine.mt5
+    if not mt5.initialized:
+        mt5.connect()
+    try:
+        rep = run_reconciliation(db, mt5, days=days)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    if notify:
+        monitoring_engine.notifier.send_message_sync(format_reconciliation(rep))
+    return rep
+
+
 @app.get("/api/system/uptime")
 def get_uptime(db: Session = Depends(get_db)):
     """Monitoring uptime during market hours since the forward test start."""

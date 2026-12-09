@@ -232,6 +232,13 @@
           </div>
           <div id="forwardSince" class="text-[10px] text-slate-500 mb-2"></div>
           <div id="uptimeBox" class="text-[10px] text-slate-400 mb-2"></div>
+          <div class="text-[10px] text-slate-400 mb-2">
+            <div class="flex items-center justify-between gap-2">
+              <span>Kesesuaian live vs backtest (7 hari)</span>
+              <button onclick="runReconcile()" id="reconcileBtn" class="text-amber-400 hover:text-amber-300 font-bold">Cek sekarang</button>
+            </div>
+            <div id="reconcileBox" class="mt-1"></div>
+          </div>
           <div id="forwardList" class="flex flex-col gap-2 text-[11px]"></div>
         </div>
       </div>
@@ -1029,6 +1036,35 @@
     };
     const fmtR = v => (v === null || v === undefined) ? '-' : `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}R`;
     const fmtPf = m => (m.profit_factor === null || m.profit_factor === undefined) ? (m.wins ? '∞' : '-') : Number(m.profit_factor).toFixed(2);
+
+    async function runReconcile() {
+      const box = document.getElementById('reconcileBox');
+      const btn = document.getElementById('reconcileBtn');
+      btn.disabled = true; btn.textContent = 'Memproses...';
+      try {
+        const res = await fetch('/api/reconcile?days=7');
+        if (!res.ok) throw new Error((await res.json()).detail || res.status);
+        const r = await res.json();
+        const s = r.summary;
+        const parity = s.parity_pct === null ? '-' : s.parity_pct + '%';
+        const cls = s.parity_pct === null ? 'text-slate-300' : s.parity_pct >= 80 ? 'text-emerald-400' : 'text-rose-400';
+        const items = [
+          `Kesesuaian <b class="${cls}">${parity}</b>`,
+          `live ${s.live_signals} · backtest ${s.backtest_orders} · cocok ${s.matched}`,
+          s.outcome_agreement_pct !== null ? `hasil sama ${s.outcome_agreement_pct}% (${s.outcomes_compared})` : null,
+          s.avg_abs_entry_diff !== null ? `selisih entry $${s.avg_abs_entry_diff}` : null,
+          s.live_only ? `<span class="text-rose-300">hanya live ${s.live_only}</span>` : null,
+          s.backtest_only_unexplained ? `<span class="text-rose-300">hanya backtest ${s.backtest_only_unexplained}</span>` : null,
+          s.backtest_only_app_down ? `<span class="text-amber-300">terlewat (app mati) ${s.backtest_only_app_down}</span>` : null,
+          s.backtest_only_not_tracked ? `sebelum pelacakan ${s.backtest_only_not_tracked}` : null,
+        ].filter(Boolean);
+        box.innerHTML = `<div class="flex flex-wrap gap-x-3 gap-y-0.5 bg-slate-900/60 rounded-lg p-1.5">${items.join('<span class="text-slate-600">·</span>')}</div>`;
+      } catch (e) {
+        box.innerHTML = `<span class="text-rose-400">Gagal: ${escapeHtml(String(e.message || e))}</span>`;
+      } finally {
+        btn.disabled = false; btn.textContent = 'Cek sekarang';
+      }
+    }
 
     async function loadUptime() {
       const box = document.getElementById('uptimeBox');

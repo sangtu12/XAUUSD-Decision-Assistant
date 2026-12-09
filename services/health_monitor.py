@@ -95,6 +95,7 @@ class HealthMonitor:
         self.outage_alerted = False
         self._last_db_write: Optional[datetime] = None
         self._first_ok_of_process = True
+        self.busy: Optional[str] = None  # long maintenance job running inside the loop
 
     # ------------------------------------------------------------------ state
     def is_healthy_result(self, res: Dict[str, Any], now: datetime) -> (bool, Optional[str]):
@@ -111,6 +112,8 @@ class HealthMonitor:
     def status(self, now: Optional[datetime] = None) -> Dict[str, Any]:
         now = now or datetime.now(timezone.utc)
         ref = self.last_cycle_at or self.started_at
+        if self.busy:
+            ref = now  # the loop is intentionally occupied, not stalled
         return {
             "healthy": self.last_ok is not None and market_minutes(self.last_ok, now) < settings.HEALTH_ALERT_MINUTES,
             "market_open": is_market_open(now),
@@ -119,6 +122,7 @@ class HealthMonitor:
             "loop_age_sec": round((now - ref).total_seconds(), 1),
             "last_status": self.last_status,
             "last_reason": self.last_reason,
+            "busy": self.busy,
             "outage_alerted": self.outage_alerted,
             "process_started_utc": self.started_at.isoformat(),
         }

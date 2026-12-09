@@ -34,8 +34,10 @@ BACKTEST_BASELINE: Dict[str, Dict[str, float]] = {
     "BreakoutRetest": {"trades": 7, "win_rate_pct": 42.9, "profit_factor": 0.38,
                        "net_r": -2.5, "avg_r": -0.357, "max_drawdown_r": 4.04, "period_days": 90},
     # LIMIT, any score, risk <= $5, 1.5R; 2025-08-15 .. 2026-12-03 (16 months, pre-registered rule)
-    "Confluence": {"trades": 95, "win_rate_pct": 48.0, "profit_factor": 1.37,
-                   "net_r": 18.7, "avg_r": 0.197, "max_drawdown_r": 5.9, "period_days": 475},
+    # LIMIT, risk <= $5, TP 1.5R with the live tracker's breakeven at +1.2R
+    # (without breakeven: WR 48.0%, PF 1.37, +18.7R, DD 5.9R)
+    "Confluence": {"trades": 95, "win_rate_pct": 51.6, "profit_factor": 1.44,
+                   "net_r": 20.5, "avg_r": 0.216, "max_drawdown_r": 5.2, "period_days": 475},
     "TrendFollowing": {"trades": 3, "win_rate_pct": 33.3, "profit_factor": 0.02,
                        "net_r": -2.0, "avg_r": -0.667, "max_drawdown_r": 2.06, "period_days": 90},
 }
